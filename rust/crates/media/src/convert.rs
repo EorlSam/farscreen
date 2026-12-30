@@ -44,6 +44,8 @@ pub(crate) struct ConvertPlan {
     pub max_height: u32,
     pub audio: AudioPlan,
     pub audio_channels: u32,
+    /// Optional ISO 639-2 language metadata written to the first audio stream.
+    pub audio_language: Option<String>,
     pub target: ConvertTarget,
     pub mime: &'static str,
 }
@@ -71,10 +73,11 @@ pub(crate) fn plan_conversion(
     let too_tall = v
         .and_then(|v| v.height)
         .is_some_and(|h| target.max_height > 0 && h > target.max_height);
-    let encode_video = has_video
-        && (v.and_then(|v| v.codec.as_deref()) != Some("h264")
-            || v.is_some_and(|v| v.high_bit_depth)
-            || too_tall);
+    let codec_name = v.and_then(|v| v.codec.as_deref());
+    let copyable_h264 =
+        codec_name == Some("h264") && !v.is_some_and(|v| v.high_bit_depth) && !too_tall;
+    let copyable_hevc = target.allow_hevc && codec_name == Some("hevc") && !too_tall;
+    let encode_video = has_video && !(copyable_h264 || copyable_hevc);
     let codec = audio_codec(target.audio);
     let a = info.audio.first();
     let source = a.and_then(|a| a.channels).unwrap_or(2);
@@ -117,6 +120,7 @@ pub(crate) fn plan_conversion(
         max_height: target.max_height,
         audio,
         audio_channels: channels.max(1),
+        audio_language: None,
         target,
         mime,
     }
@@ -196,6 +200,11 @@ pub(crate) fn ffmpeg_args(
         args.push("-vn".into());
     } else if !plan.encode_video {
         args.extend(strings(["-c:v", "copy"]));
+        if info.video.as_ref().and_then(|v| v.codec.as_deref()) == Some("hevc")
+            && plan.target.container == ConvertContainer::Mp4
+        {
+            args.extend(strings(["-tag:v", "hvc1"]));
+        }
     } else {
         let height = info.video.as_ref().and_then(|v| v.height).unwrap_or(0);
         let scale = (plan.max_height > 0 && height > plan.max_height)
@@ -206,6 +215,12 @@ pub(crate) fn ffmpeg_args(
         args.extend(encoder_args(encoder, fps));
     }
     args.extend(audio_args(plan));
+    if plan.audio != AudioPlan::None
+        && let Some(lang) = plan.audio_language.as_deref()
+    {
+        args.push("-metadata:s:a:0".into());
+        args.push(format!("language={lang}"));
+    }
     // Encoded (or no) video starts exactly at -ss: drop the copied sound before it.
     if seeking && !copy_video && plan.audio == AudioPlan::Copy {
         args.extend(strings(["-copypriorss", "0"]));

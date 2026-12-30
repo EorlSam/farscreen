@@ -5,8 +5,8 @@
 mod tests;
 
 use crate::convert::hls::{
-    HLS_MIME, HlsConversion, HlsOptions, Segments, clean_stale_conversions, convert_root,
-    process_alive,
+    HLS_MIME, HlsConversion, HlsOptions, HlsSubtitle, Segments, clean_stale_conversions,
+    convert_root, master_playlist, process_alive, subtitle_playlist,
 };
 use crate::convert::{
     AudioPlan, ConvertPlan, ConvertedStream, StreamOptions, ffmpeg_args, options_reply,
@@ -15,16 +15,17 @@ use crate::convert::{
 use crate::formats::{ProbeInfo, SubtitleStream, VideoStream, by_extension, extension_of};
 use crate::library::{Decodable, DecodeProbe, Decoded, Entry, Ffprobe};
 use crate::source::{ByteSource, FileSource};
-use crate::subtitles::{MAX_SUBTITLE_BYTES, Sidecar, shift_vtt, to_vtt};
+use crate::subtitles::{MAX_SUBTITLE_BYTES, Sidecar, shift_vtt, to_vtt, with_hls_timestamp_map};
 use crate::tools::{
     Detected, QUIET, SOFTWARE, Spawner, Toolbox, detect, input_args, last_lines, probe_encoders,
     run, strings,
 };
 use bytes::Bytes;
 use farscreen_core::{
-    Body, ConvertContainer, DlnaFeatures, FileInput, HttpHandler, HttpReply, HttpRequest,
-    HttpService, Lease, LoadRequest, LoadSubtitle, MediaSupport, PreparedMedia, PublishOptions,
-    ReceiverDriver, Result, Store, Want, blocking, ids, spawn_logged,
+    Body, ConvertAudio, ConvertContainer, ConvertTarget, DlnaFeatures, FileInput, HttpHandler,
+    HttpReply, HttpRequest, HttpService, Lease, LoadRequest, LoadSubtitle, MediaSupport,
+    PreparedMedia, PublishOptions, ReceiverDriver, Result, Store, Want, blocking, ids,
+    spawn_logged,
 };
 use farscreen_model::{MediaItem, MediaKind, Receiver, ReceiverFamily, ToolsInfo};
 use futures_util::FutureExt;
@@ -365,9 +366,43 @@ pub(crate) async fn prepare(
     };
     match driver.media_support(&receiver, &item) {
         MediaSupport::Unsupported { reason } => Ok(PreparedMedia::Unsupported { reason }),
-        MediaSupport::Direct { mime } => job.direct(&mime, start).await,
+        MediaSupport::Direct { mime } => {
+            if receiver.family == ReceiverFamily::Airplay
+                && receiver.capabilities.subtitles == Some(true)
+                && item.kind == MediaKind::Video
+                && ask.subtitle.is_some()
+                && !item.subtitles.is_empty()
+                && ask.tools.ffmpeg_path.is_some()
+                && ask.store.settings().convert_unsupported_media
+            {
+                let audio = match item.audio_codec.as_deref() {
+                    Some("ac3") => ConvertAudio::Ac3,
+                    Some("eac3") => ConvertAudio::Eac3,
+                    Some("mp3") => ConvertAudio::Mp3,
+                    _ => ConvertAudio::Aac,
+                };
+                let target = ConvertTarget {
+                    container: ConvertContainer::Mp4,
+                    h264: true,
+                    allow_hevc: true,
+                    audio,
+                    max_audio_channels: item.audio_channels.unwrap_or(2).max(2),
+                    max_height: 0,
+                    needs_ranges: true,
+                };
+                let plan = plan_conversion(&info, target, true);
+                if !plan.encode_video {
+                    return job.converted(plan, Vec::new(), start).await;
+                }
+                let encoders = delivery.encoders_soon().await;
+                if !encoders.is_empty() {
+                    return job.converted(plan, encoders, start).await;
+                }
+            }
+            job.direct(&mime, start).await
+        }
         // Real-time sinks (AirPlay speakers) never load a URL: the file plays here, sent live.
-        MediaSupport::Live { reason } if image => Ok(PreparedMedia::Unsupported { reason }),
+        MediaSupport::Live { reason } if image => job.recapture_image(&*driver, &reason).await,
         MediaSupport::Live { reason } => job.recapture(&*driver, &reason, start).await,
         MediaSupport::Convert { reason, .. } if image => Ok(PreparedMedia::Unsupported { reason }),
         MediaSupport::Convert { reason, target } => {
@@ -419,7 +454,7 @@ impl Job<'_> {
     async fn direct(&self, mime: &str, start: f64) -> Result<PreparedMedia> {
         let mut held: Vec<Box<dyn Any>> = Vec::new();
         let image = self.item.kind == MediaKind::Image;
-        let subs = self.subtitles(0.0, &mut held).await;
+        let subs = self.subtitles(0.0, false, &mut held).await;
         let mut headers = HeaderMap::new();
         if self.receiver.family == ReceiverFamily::Dlna {
             let features = DlnaFeatures {
@@ -474,7 +509,7 @@ impl Job<'_> {
 
     async fn converted(
         &self,
-        plan: ConvertPlan,
+        mut plan: ConvertPlan,
         encoders: Vec<&'static str>,
         start: f64,
     ) -> Result<PreparedMedia> {
@@ -493,6 +528,26 @@ impl Job<'_> {
             set_any(&mut headers, "contentfeatures.dlna.org", &features.header());
             set_any(&mut headers, "transfermode.dlna.org", "Streaming");
         }
+        let video = self.item.kind == MediaKind::Video && plan.has_video;
+        let airplay_hls =
+            plan.target.needs_ranges && self.receiver.family == ReceiverFamily::Airplay;
+        let active_sub_lang = if video && airplay_hls && plan.audio != AudioPlan::None {
+            self.ask
+                .subtitle
+                .as_deref()
+                .and_then(|id| self.item.subtitles.iter().find(|t| t.id == id))
+                .map(|track| {
+                    track
+                        .language
+                        .as_deref()
+                        .filter(|l| !l.is_empty())
+                        .unwrap_or("en")
+                        .to_owned()
+                })
+        } else {
+            None
+        };
+        plan.audio_language = active_sub_lang.as_deref().map(crate::languages::iso639_2);
         let prefix = format!("/media/{}/", ids::random_id(18));
         let ext = match plan.target.container {
             ConvertContainer::Mp3 => "mp3",
@@ -578,9 +633,8 @@ impl Job<'_> {
                 plan.mime.to_owned(),
             )
         };
-        let video = self.item.kind == MediaKind::Video && plan.has_video;
         let subs = if video {
-            self.subtitles(start, &mut held).await
+            self.subtitles(start, airplay_hls, &mut held).await
         } else {
             (Vec::new(), None)
         };
@@ -594,6 +648,47 @@ impl Job<'_> {
             .width
             .zip(item.height)
             .filter(|_| plan.has_video && !scaled);
+        let url = if airplay_hls && !subs.0.is_empty() {
+            let duration = remaining.unwrap_or(3600.0);
+            let mut hls_subs = Vec::with_capacity(subs.0.len());
+            for (i, sub) in subs.0.iter().enumerate() {
+                let playlist = subtitle_playlist(&sub.url, duration);
+                tracing::debug!("hls sub-{i}.m3u8:\n{playlist}");
+                let options = PublishOptions {
+                    mime: HLS_MIME.into(),
+                    name: Some(format!("sub-{i}.m3u8")),
+                    headers: HeaderMap::new(),
+                };
+                let published = self.ask.http.publish_bytes(Bytes::from(playlist), options);
+                let playlist_url = self.url(&published.path);
+                held.push(Box::new(published));
+                hls_subs.push(HlsSubtitle {
+                    playlist_url,
+                    label: sub.label.clone(),
+                    language: sub.language.clone(),
+                    default: subs.1 == Some(i),
+                });
+            }
+            let master = master_playlist(
+                &url,
+                size.map(|s| s.0),
+                size.map(|s| s.1),
+                active_sub_lang.as_deref().filter(|_| subs.1.is_some()),
+                &hls_subs,
+            );
+            tracing::debug!("hls master.m3u8:\n{master}");
+            let options = PublishOptions {
+                mime: HLS_MIME.into(),
+                name: Some("master.m3u8".into()),
+                headers: HeaderMap::new(),
+            };
+            let published = self.ask.http.publish_bytes(Bytes::from(master), options);
+            let master_url = self.url(&published.path);
+            held.push(Box::new(published));
+            master_url
+        } else {
+            url
+        };
         let request = LoadRequest {
             url,
             mime,
@@ -634,6 +729,40 @@ impl Job<'_> {
             request,
             converted: true,
             lease,
+        })
+    }
+
+    /// Decodes a still image with ffmpeg and streams it over screen mirroring (for receivers
+    /// without `PUT /photo`, such as Apple TV 4K on tvOS 26.6.1).
+    async fn recapture_image(
+        &self,
+        driver: &dyn ReceiverDriver,
+        reason: &str,
+    ) -> Result<PreparedMedia> {
+        let want = Want {
+            video: true,
+            audio: false,
+        };
+        if !self.receiver.capabilities.images
+            || !self.receiver.capabilities.live_video
+            || driver.live_formats(self.receiver, want).is_empty()
+        {
+            return Ok(PreparedMedia::Unsupported {
+                reason: reason.to_owned(),
+            });
+        }
+        let Some(ffmpeg) = self.ask.tools.ffmpeg_path.as_ref().map(PathBuf::from) else {
+            return Ok(PreparedMedia::Unsupported {
+                reason: format!("{reason} {FFMPEG_HINT}"),
+            });
+        };
+        Ok(PreparedMedia::Recapture {
+            input: FileInput {
+                path: self.path.to_owned(),
+                ffmpeg: Some(ffmpeg),
+                has_video: true,
+                start_sec: 0.0,
+            },
         })
     }
 
@@ -695,6 +824,7 @@ impl Job<'_> {
     async fn subtitles(
         &self,
         offset: f64,
+        hls_timestamp_map: bool,
         held: &mut Vec<Box<dyn Any>>,
     ) -> (Vec<LoadSubtitle>, Option<usize>) {
         let mut list = Vec::new();
@@ -724,6 +854,11 @@ impl Job<'_> {
                     tracing::warn!("a subtitle file could not be read");
                     continue;
                 };
+                let vtt = if hls_timestamp_map {
+                    with_hls_timestamp_map(&vtt)
+                } else {
+                    vtt
+                };
                 let options = PublishOptions {
                     mime: "text/vtt".into(),
                     name: Some("subtitles.vtt".into()),
@@ -744,6 +879,7 @@ impl Job<'_> {
                     path: self.path.to_owned(),
                     stream: (*stream).clone(),
                     offset,
+                    hls_timestamp_map,
                 };
                 held.push(Box::new(embedded_route(&*self.ask.http, &route, extract)));
                 self.url(&route)
@@ -884,6 +1020,7 @@ struct Extraction {
     path: PathBuf,
     stream: SubtitleStream,
     offset: f64,
+    hls_timestamp_map: bool,
 }
 
 impl Extraction {
@@ -930,7 +1067,12 @@ impl Extraction {
             tracing::warn!("embedded subtitles could not be extracted: {why}");
             return "WEBVTT\n".into();
         }
-        shift_vtt(&out, self.offset)
+        let shifted = shift_vtt(&out, self.offset);
+        if self.hls_timestamp_map {
+            with_hls_timestamp_map(&shifted)
+        } else {
+            shifted
+        }
     }
 }
 

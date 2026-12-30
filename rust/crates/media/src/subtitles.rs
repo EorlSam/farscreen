@@ -582,6 +582,28 @@ pub fn shift_vtt(vtt: &str, offset_sec: f64) -> String {
     }
 }
 
+/// Ensures a WebVTT document carries `X-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:0` so Apple's
+/// HLS player aligns cue timings with fMP4/MPEG-TS segments starting at zero.
+pub fn with_hls_timestamp_map(vtt: &str) -> String {
+    let clean = vtt.strip_prefix('\u{feff}').unwrap_or(vtt);
+    let unix = unix_lines(clean);
+    if unix.contains("X-TIMESTAMP-MAP=") {
+        return unix;
+    }
+    let rest = match unix.strip_prefix("WEBVTT") {
+        Some(after) => match after.find('\n') {
+            Some(at) => after.get(at + 1..).unwrap_or_default(),
+            None => "",
+        },
+        None => unix.as_str(),
+    };
+    if rest.is_empty() {
+        "WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:0\n\n".to_owned()
+    } else {
+        format!("WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:0\n{rest}")
+    }
+}
+
 /// Makes labels unique ("English", "English (2)"), so that label and language name one track.
 pub fn unique_labels(tracks: &mut [SubtitleTrack]) {
     let mut seen: HashMap<(String, Option<String>), usize> = HashMap::new();

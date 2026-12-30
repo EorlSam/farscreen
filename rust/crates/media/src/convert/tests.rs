@@ -20,6 +20,7 @@ fn target(
     ConvertTarget {
         container,
         h264,
+        allow_hevc: false,
         audio,
         max_audio_channels: ch,
         max_height: h,
@@ -30,6 +31,7 @@ fn target(
 const FMP4: ConvertTarget = ConvertTarget {
     container: ConvertContainer::Mp4,
     h264: true,
+    allow_hevc: false,
     audio: ConvertAudio::Aac,
     max_audio_channels: 2,
     max_height: 1080,
@@ -1154,4 +1156,104 @@ fn a_conversion_dropped_after_the_runtime_is_gone_does_not_panic() {
     drop(hls);
     // Left for the next start, which removes folders whose process no longer runs.
     assert!(dir.exists());
+}
+
+#[test]
+fn hevc_and_eac3_passthrough_for_apple_tv_4k_targets() {
+    let atv4k = ConvertTarget {
+        container: ConvertContainer::Mp4,
+        h264: true,
+        allow_hevc: true,
+        audio: ConvertAudio::Eac3,
+        max_audio_channels: 6,
+        max_height: 2160,
+        needs_ranges: true,
+    };
+    let uhd_hevc = info(
+        Some(video("hevc", 2160, true)),
+        vec![sound("eac3", 6, Some(1))],
+    );
+    let plan = plan_conversion(&uhd_hevc, atv4k, true);
+    assert!(!plan.encode_video);
+    assert_eq!(plan.audio, AudioPlan::Copy);
+    let a = args(&uhd_hevc, &plan, 0.0, None);
+    assert_eq!(slice(&a, "-c:v", 4), ["-c:v", "copy", "-tag:v", "hvc1"]);
+    assert_eq!(slice(&a, "-c:a", 2), ["-c:a", "copy"]);
+
+    // 10-bit H.264 is still re-encoded even when HEVC passthrough is enabled.
+    let hi10p = info(Some(video("h264", 1080, true)), vec![aac2()]);
+    assert!(plan_conversion(&hi10p, atv4k, true).encode_video);
+
+    // Without allow_hevc and capped at 1080p, 4K HEVC is transcoded.
+    let capped = ConvertTarget {
+        allow_hevc: false,
+        max_height: 1080,
+        ..atv4k
+    };
+    assert!(plan_conversion(&uhd_hevc, capped, true).encode_video);
+}
+
+#[test]
+fn hls_subtitle_and_master_playlists_escape_attributes_and_set_bandwidth() {
+    let sub = hls::subtitle_playlist("http://192.168.1.10:4747/sub/abc.vtt", 125.2);
+    assert_eq!(
+        sub,
+        "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:126\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXTINF:125.200,\nhttp://192.168.1.10:4747/sub/abc.vtt\n#EXT-X-ENDLIST\n"
+    );
+    let subs = [
+        hls::HlsSubtitle {
+            playlist_url: "http://192.168.1.10:4747/media/sub-0.m3u8".into(),
+            label: "English \"CC\"\nLine".into(),
+            language: Some("en".into()),
+            default: true,
+        },
+        hls::HlsSubtitle {
+            playlist_url: "http://192.168.1.10:4747/media/sub-1.m3u8".into(),
+            label: "Spanish".into(),
+            language: Some("es".into()),
+            default: false,
+        },
+    ];
+    let master = hls::master_playlist(
+        "http://192.168.1.10:4747/media/x/index.m3u8",
+        Some(3840),
+        Some(2160),
+        Some("en"),
+        &subs,
+    );
+    assert!(master.contains("#EXT-X-VERSION:7"));
+    assert!(master.contains("#EXT-X-INDEPENDENT-SEGMENTS"));
+    assert!(master.contains(
+        "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"Audio\",LANGUAGE=\"en\",DEFAULT=YES,AUTOSELECT=YES"
+    ));
+    assert!(master.contains(
+        "NAME=\"English \\\"CC\\\" Line\",LANGUAGE=\"en\",DEFAULT=NO,AUTOSELECT=YES,FORCED=YES,URI=\"http://192.168.1.10:4747/media/sub-0.m3u8\""
+    ));
+    assert!(master.contains(
+        "NAME=\"Spanish\",LANGUAGE=\"es\",DEFAULT=NO,AUTOSELECT=YES,FORCED=NO,URI=\"http://192.168.1.10:4747/media/sub-1.m3u8\""
+    ));
+    assert!(master.contains(
+        "#EXT-X-STREAM-INF:BANDWIDTH=16000000,RESOLUTION=3840x2160,AUDIO=\"aud\",CLOSED-CAPTIONS=NONE,SUBTITLES=\"subs\"\nhttp://192.168.1.10:4747/media/x/index.m3u8\n"
+    ));
+    let hd_master = hls::master_playlist("http://host/index.m3u8", None, Some(1080), None, &[]);
+    assert!(hd_master.contains("BANDWIDTH=8000000,CLOSED-CAPTIONS=NONE,SUBTITLES=\"subs\""));
+    assert!(!hd_master.contains("TYPE=AUDIO"));
+
+    let target = ConvertTarget {
+        container: ConvertContainer::Mp4,
+        h264: true,
+        allow_hevc: true,
+        audio: ConvertAudio::Aac,
+        max_audio_channels: 2,
+        max_height: 2160,
+        needs_ranges: true,
+    };
+    let sample = info(Some(video("h264", 1080, false)), vec![aac2()]);
+    let mut plan = plan_conversion(&sample, target, true);
+    plan.audio_language = Some("eng".into());
+    let a = args(&sample, &plan, 0.0, None);
+    assert_eq!(
+        slice(&a, "-metadata:s:a:0", 2),
+        ["-metadata:s:a:0", "language=eng"]
+    );
 }

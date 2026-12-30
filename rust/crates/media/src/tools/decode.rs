@@ -160,11 +160,58 @@ struct Pictures {
     frames: u64,
 }
 
+struct StillFrame {
+    width: u32,
+    height: u32,
+    data: Vec<u8>,
+    start: f64,
+    frames: u64,
+}
+
+fn is_still_image(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "jpg" | "jpeg" | "png" | "webp" | "bmp" | "tif" | "tiff" | "avif" | "heic" | "heif"
+            )
+        })
+}
+
+fn read_one_nv12_frame(
+    out: &mut BufReader<ChildStdout>,
+    width: u32,
+    height: u32,
+) -> io::Result<Option<Vec<u8>>> {
+    let mut marker = Vec::new();
+    out.take(MAX_HEADER as u64).read_until(b'\n', &mut marker)?;
+    if marker.is_empty() {
+        return Ok(None);
+    }
+    if !marker.starts_with(b"FRAME") || marker.last() != Some(&b'\n') {
+        return Err(io::Error::other("not a YUV4MPEG frame"));
+    }
+    let (w, h) = (width as usize, height as usize);
+    let mut i420 = vec![0; w * h * 3 / 2];
+    out.read_exact(&mut i420)?;
+    let (luma, chroma) = i420.split_at(w * h);
+    let (u, v) = chroma.split_at(w * h / 4);
+    let mut data = Vec::with_capacity(i420.len());
+    data.extend_from_slice(luma);
+    for (u, v) in u.iter().zip(v) {
+        data.push(*u);
+        data.push(*v);
+    }
+    Ok(Some(data))
+}
+
 /// A file decoded by ffmpeg. Dropping it ends the children.
 pub struct FfmpegDecoder {
     request: DecodeRequest,
     sound: Option<Sound>,
     pictures: Option<Pictures>,
+    still: Option<StillFrame>,
 }
 
 impl FfmpegDecoder {
@@ -175,6 +222,7 @@ impl FfmpegDecoder {
             request: request.clone(),
             sound: None,
             pictures: None,
+            still: None,
         };
         decoder.seek(request.start_sec)?;
         Ok(decoder)
@@ -189,7 +237,42 @@ impl FfmpegDecoder {
         };
         self.sound = None;
         self.pictures = None;
+        self.still = None;
         let ffmpeg = self.request.ffmpeg.clone();
+        if self.request.picture && is_still_image(&self.request.path) {
+            let mut args = super::strings(super::QUIET);
+            args.extend(super::input_args(&self.request.path)?);
+            args.extend(super::strings([
+                "-map",
+                "0:v:0",
+                "-frames:v",
+                "1",
+                "-an",
+                "-sn",
+                "-dn",
+                "-vf",
+                "scale='min(3840,iw*sar)':'min(2160,ih)':force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1",
+                "-pix_fmt",
+                "yuv420p",
+                "-f",
+                "yuv4mpegpipe",
+                "pipe:1",
+            ]));
+            let (running, out) = start(&ffmpeg, &args)?;
+            let (mut out, (width, height, _rate)) = header_within(out, HEADER_LIMIT)?;
+            let data = read_one_nv12_frame(&mut out, width, height)?
+                .ok_or_else(|| io::Error::other("image produced no frame"))?;
+            drop(out);
+            drop(running);
+            self.still = Some(StillFrame {
+                width,
+                height,
+                data,
+                start: at,
+                frames: 0,
+            });
+            return Ok(());
+        }
         if self.request.sound {
             let mut args = input(&self.request, at)?;
             args.extend(super::strings(["-map", "0:a:0?", "-vn", "-sn", "-dn"]));
@@ -271,30 +354,22 @@ impl FfmpegDecoder {
 
     /// The next picture; `None` at the end.
     pub fn read_picture(&mut self) -> io::Result<Option<Nv12Frame>> {
+        if let Some(still) = &mut self.still {
+            let at_sec = still.start + still.frames as f64 / 2.0;
+            still.frames += 1;
+            return Ok(Some(Nv12Frame {
+                at_sec,
+                width: still.width,
+                height: still.height,
+                data: still.data.clone(),
+            }));
+        }
         let Some(p) = &mut self.pictures else {
             return Ok(None);
         };
-        let mut marker = Vec::new();
-        (&mut p.out)
-            .take(MAX_HEADER as u64)
-            .read_until(b'\n', &mut marker)?;
-        if marker.is_empty() {
+        let Some(data) = read_one_nv12_frame(&mut p.out, p.width, p.height)? else {
             return Ok(None);
-        }
-        if !marker.starts_with(b"FRAME") || marker.last() != Some(&b'\n') {
-            return Err(io::Error::other("not a YUV4MPEG frame"));
-        }
-        let (w, h) = (p.width as usize, p.height as usize);
-        let mut i420 = vec![0; w * h * 3 / 2];
-        p.out.read_exact(&mut i420)?;
-        let (luma, chroma) = i420.split_at(w * h);
-        let (u, v) = chroma.split_at(w * h / 4);
-        let mut data = Vec::with_capacity(i420.len());
-        data.extend_from_slice(luma);
-        for (u, v) in u.iter().zip(v) {
-            data.push(*u);
-            data.push(*v);
-        }
+        };
         let (num, den) = p.rate;
         let at_sec = p.start + p.frames as f64 * f64::from(den) / f64::from(num);
         p.frames += 1;
@@ -308,6 +383,9 @@ impl FfmpegDecoder {
 
     /// Size and rate of the pictures, when there are any.
     pub fn picture_format(&self) -> Option<(u32, u32, f64)> {
+        if let Some(still) = &self.still {
+            return Some((still.width, still.height, 2.0));
+        }
         let p = self.pictures.as_ref()?;
         Some((p.width, p.height, f64::from(p.rate.0) / f64::from(p.rate.1)))
     }
@@ -607,5 +685,46 @@ mod tests {
         };
         assert_eq!(error.to_string(), "ffmpeg is started by its full path only");
         assert_eq!((PCM_RATE, PCM_CHANNELS), (48_000, 2));
+    }
+
+    #[tokio::test(flavor = "local")]
+    async fn real_ffmpeg_decodes_still_image_as_repeating_nv12_without_audio() {
+        let spawner: Spawner = Rc::new(spawn_system);
+        let env = |key: &str| std::env::var_os(key);
+        let tools = detect(&spawner, find_candidates(&env, cfg!(windows))).await;
+        let Some(ffmpeg) = tools.ffmpeg else {
+            eprintln!("skipped: no ffmpeg on this computer");
+            return;
+        };
+        let dir = TempFolder::new();
+        let file = dir.path().join("still.png");
+        let mut args = strings(["-hide_banner", "-loglevel", "error", "-nostdin", "-y"]);
+        args.extend(strings([
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=320x180:d=1",
+            "-frames:v",
+            "1",
+        ]));
+        args.push(file.to_string_lossy().into_owned());
+        let made = run(&spawner, &ffmpeg, &args, Duration::from_secs(60), 1 << 20).await;
+        assert_eq!(made.code, Some(0), "{}", made.stderr);
+        let request = DecodeRequest {
+            ffmpeg,
+            path: file,
+            start_sec: 0.0,
+            sound: true,
+            picture: true,
+        };
+        let mut decoder = FfmpegDecoder::open(&request).unwrap();
+        assert_eq!(decoder.picture_format(), Some((320, 180, 2.0)));
+        assert!(decoder.read_pcm(1024).unwrap().is_none());
+        let f0 = decoder.read_picture().unwrap().unwrap();
+        let f1 = decoder.read_picture().unwrap().unwrap();
+        assert_eq!((f0.width, f0.height, f0.at_sec), (320, 180, 0.0));
+        assert_eq!(f1.at_sec, 0.5);
+        assert_eq!(f0.data.len(), 320 * 180 * 3 / 2);
+        assert_eq!(f0.data, f1.data);
     }
 }

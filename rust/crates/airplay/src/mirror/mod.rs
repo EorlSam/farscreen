@@ -24,11 +24,22 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 /// How far ahead of its capture a picture is due on screen. Sound plays as late, so the two stay
 /// in step.
-pub(crate) const VIDEO_LEAD_MS: f64 = 150.0;
+pub(crate) const VIDEO_LEAD_MS: f64 = 100.0;
+
+/// Effective video/audio presentation lead in milliseconds. Honors `FARSCREEN_MIRROR_LEAD_MS`
+/// (clamped to 40..=300 ms) for live latency tuning.
+pub(crate) fn video_lead_ms() -> f64 {
+    std::env::var("FARSCREEN_MIRROR_LEAD_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|v| v.is_finite())
+        .map_or(VIDEO_LEAD_MS, |v| v.clamp(40.0, 300.0))
+}
 
 /// What the control side and the two media threads share.
 pub(crate) struct MediaState {
     pub(crate) clock: Clock,
+    pub(crate) lead_ms: f64,
     /// The session ended: writers take nothing more and losses are not reported.
     ended: AtomicBool,
     /// The threads let go of their sockets.
@@ -46,10 +57,11 @@ pub(crate) struct MediaState {
 }
 
 impl MediaState {
-    fn new(clock: Clock) -> Self {
+    fn new(clock: Clock, lead_ms: f64) -> Self {
         let answers_time = clock.timing == clock::Timing::Ntp;
         Self {
             clock,
+            lead_ms,
             ended: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
             sent: AtomicU64::new(0),

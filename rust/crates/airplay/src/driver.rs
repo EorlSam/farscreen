@@ -9,7 +9,7 @@ use crate::pairing::{
 };
 use crate::plist::{self, Dict, Value};
 use crate::profile::{
-    AuthMode, Txt, can_mirror, normalize_device_id, profile_of, receiver_auth, txt_json,
+    AuthMode, Txt, can_mirror, has_bit, normalize_device_id, profile_of, receiver_auth, txt_json,
 };
 use crate::util::{error, hex};
 use crate::wire::{RequestOptions, Wire};
@@ -178,14 +178,14 @@ pub fn build_draft(
         live_audio: (video && p.hls) || audio_ok,
         media_video: video,
         media_audio: video || audio_ok,
-        images: p.photo,
+        images: p.photo || mirror,
         volume: (!p.has_airplay && audio_ok) || is_kodi(&p.model),
         live_latency: if mirror {
             LatencyClass::Realtime
         } else {
             LatencyClass::Seconds
         },
-        subtitles: Some(false),
+        subtitles: Some(video && p.hls),
     };
     let port = match airplay_port {
         0 => p.raop.as_ref().map_or(7000, |r| r.port),
@@ -503,13 +503,24 @@ impl ReceiverDriver for AirplayDriver {
         out
     }
 
-    fn live_limits(&self, _receiver: &Receiver) -> Option<LiveLimits> {
-        Some(LiveLimits {
-            max_width: 1920,
-            max_height: 1080,
-            max_fps: 30,
-            max_video_kbps: 8000,
-        })
+    fn live_limits(&self, receiver: &Receiver) -> Option<LiveLimits> {
+        let p = profile_of(&receiver.meta);
+        if p.is_airplay2 {
+            let hevc = has_bit(p.features, 42);
+            Some(LiveLimits {
+                max_width: if hevc { 3840 } else { 1920 },
+                max_height: if hevc { 2160 } else { 1080 },
+                max_fps: 60,
+                max_video_kbps: 25_000,
+            })
+        } else {
+            Some(LiveLimits {
+                max_width: 1920,
+                max_height: 1080,
+                max_fps: 30,
+                max_video_kbps: 8000,
+            })
+        }
     }
 
     fn media_support(&self, receiver: &Receiver, item: &MediaItem) -> MediaSupport {
@@ -531,11 +542,16 @@ impl ReceiverDriver for AirplayDriver {
             codec.as_deref().is_none_or(|c| list.contains(&c))
         };
         if item.kind == MediaKind::Image {
-            if !c.images {
-                return unsupported(format!("{name} cannot show pictures."));
-            }
-            if mime == "image/jpeg" {
+            if p.photo && mime == "image/jpeg" {
                 return MediaSupport::Direct { mime };
+            }
+            if self.options.mirroring && can_mirror(&p) {
+                return MediaSupport::Live {
+                    reason: format!("{name} shows pictures over screen mirroring."),
+                };
+            }
+            if !p.photo {
+                return unsupported(format!("{name} cannot show pictures."));
             }
             return unsupported(format!("{name} can only show JPEG pictures."));
         }
@@ -556,20 +572,27 @@ impl ReceiverDriver for AirplayDriver {
             if MP4_MIMES.contains(&mime.as_str()) && video_ok && audio_ok {
                 return MediaSupport::Direct { mime };
             }
+            let hevc_ok = has_bit(p.features, 42);
             let surround = item.audio_channels.unwrap_or(2) > 2;
+            let target_audio = if surround {
+                if item.audio_codec.as_deref() == Some("eac3") && p.is_airplay2 {
+                    ConvertAudio::Eac3
+                } else {
+                    ConvertAudio::Ac3
+                }
+            } else {
+                ConvertAudio::Aac
+            };
             return MediaSupport::Convert {
                 reason: format!("{name} cannot play this kind of video file as it is."),
                 // AirPlay receivers read files with byte ranges.
                 target: ConvertTarget {
                     container: ConvertContainer::Mp4,
                     h264: true,
-                    audio: if surround {
-                        ConvertAudio::Ac3
-                    } else {
-                        ConvertAudio::Aac
-                    },
+                    allow_hevc: hevc_ok,
+                    audio: target_audio,
                     max_audio_channels: if surround { 6 } else { 2 },
-                    max_height: 1080,
+                    max_height: if hevc_ok { 2160 } else { 1080 },
                     needs_ranges: true,
                 },
             };
@@ -585,6 +608,7 @@ impl ReceiverDriver for AirplayDriver {
             target: ConvertTarget {
                 container: ConvertContainer::Mp3,
                 h264: false,
+                allow_hevc: false,
                 audio: ConvertAudio::Mp3,
                 max_audio_channels: 2,
                 max_height: 0,

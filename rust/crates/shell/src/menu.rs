@@ -11,6 +11,11 @@ pub enum MenuItem {
         label: String,
         action: Action,
     },
+    Toggle {
+        label: String,
+        checked: bool,
+        action: Action,
+    },
     Disabled {
         label: String,
     },
@@ -47,17 +52,33 @@ pub fn tray_menu(state: &TrayState) -> Vec<MenuItem> {
         label,
         action: Action::Command(command),
     };
+    let toggle = |label: String, checked: bool, command| MenuItem::Toggle {
+        label,
+        checked,
+        action: Action::Command(command),
+    };
 
     let mut items = vec![
         action("Open Farscreen".into(), Action::OpenPanel),
         MenuItem::Separator,
     ];
     for session in &state.sessions {
+        let name = state.receiver_name(&session.receiver_id);
+        if session.source.kind != "media" {
+            if session.state == "active" {
+                items.push(command(
+                    label(&format!("Pause sending to {name}")),
+                    json!({ "type": "session.pause", "receiverId": session.receiver_id }),
+                ));
+            } else if session.state == "paused" {
+                items.push(command(
+                    label(&format!("Resume sending to {name}")),
+                    json!({ "type": "session.resume", "receiverId": session.receiver_id }),
+                ));
+            }
+        }
         items.push(command(
-            label(&format!(
-                "Stop sending to {}",
-                state.receiver_name(&session.receiver_id)
-            )),
+            label(&format!("Stop sending to {name}")),
             json!({ "type": "receiver.disconnect", "receiverId": session.receiver_id }),
         ));
     }
@@ -68,6 +89,16 @@ pub fn tray_menu(state: &TrayState) -> Vec<MenuItem> {
         ));
     }
 
+    let displays: Vec<_> = state
+        .sources
+        .iter()
+        .filter(|s| {
+            s.kind == "display" || (s.kind.is_empty() && s.source_id.starts_with("screen:"))
+        })
+        .collect();
+    let default_display = displays.first().copied();
+    let can_send = state.selected_source.is_some() || default_display.is_some();
+
     let mut targets: Vec<_> = state
         .receivers
         .iter()
@@ -75,8 +106,7 @@ pub fn tray_menu(state: &TrayState) -> Vec<MenuItem> {
         .collect();
     targets.sort_by_cached_key(|r| r.name.to_lowercase());
     if targets.is_empty() {
-        // The one that is in use was found.
-        if cfg!(windows) || state.sessions.is_empty() {
+        if state.sessions.is_empty() {
             items.push(MenuItem::Disabled {
                 label: "No devices found yet".into(),
             });
@@ -84,22 +114,73 @@ pub fn tray_menu(state: &TrayState) -> Vec<MenuItem> {
     } else {
         items.push(MenuItem::Submenu {
             label: "Send to".into(),
-            enabled: state.selected_source.is_some(),
+            enabled: can_send,
             items: targets
                 .iter()
                 .take(MAX_RECEIVERS)
                 .map(|r| {
-                    command(
-                        label(&r.name),
-                        json!({ "type": "receiver.connect", "receiverId": r.id }),
-                    )
+                    let cmd = if state.selected_source.is_none()
+                        && let Some(display) = default_display
+                    {
+                        json!({
+                            "type": "receiver.connect",
+                            "receiverId": r.id,
+                            "source": { "kind": "display", "sourceId": display.source_id }
+                        })
+                    } else {
+                        json!({ "type": "receiver.connect", "receiverId": r.id })
+                    };
+                    command(label(&r.name), cmd)
                 })
                 .collect(),
         });
     }
+
+    items.push(MenuItem::Separator);
+
+    let mut source_items = Vec::new();
+    for (idx, display) in displays.iter().enumerate() {
+        let checked = match &state.selected_source {
+            Some(sel) => sel.kind == "display" && sel.source_id == display.source_id,
+            None => idx == 0,
+        };
+        source_items.push(toggle(
+            label(&display.name),
+            checked,
+            json!({
+                "type": "source.select",
+                "source": { "kind": "display", "sourceId": display.source_id }
+            }),
+        ));
+    }
+    if !source_items.is_empty() {
+        source_items.push(MenuItem::Separator);
+    }
+    let audio_selected = state
+        .selected_source
+        .as_ref()
+        .is_some_and(|s| s.kind == "audio");
+    source_items.push(toggle(
+        "Computer sound".into(),
+        audio_selected,
+        json!({ "type": "source.select", "source": { "kind": "audio" } }),
+    ));
+    items.push(MenuItem::Submenu {
+        label: "Source".into(),
+        enabled: true,
+        items: source_items,
+    });
     items.push(command(
         "Choose files…".into(),
         json!({ "type": "media.browse" }),
+    ));
+    items.push(toggle(
+        "Include sound".into(),
+        state.settings.send_audio,
+        json!({
+            "type": "settings.update",
+            "patch": { "sendAudio": !state.settings.send_audio }
+        }),
     ));
     items.push(MenuItem::Separator);
     #[cfg(target_os = "linux")]
@@ -156,13 +237,17 @@ fn update_item(version: Option<&str>) -> MenuItem {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{TrayUpdate, tests::sample};
+    use crate::state::{TraySource, TrayUpdate, tests::sample};
 
     fn commands(items: &[MenuItem]) -> Vec<&str> {
         items
             .iter()
             .filter_map(|i| match i {
                 MenuItem::Action {
+                    action: Action::Command(c),
+                    ..
+                }
+                | MenuItem::Toggle {
                     action: Action::Command(c),
                     ..
                 } => c["type"].as_str(),
@@ -176,10 +261,10 @@ mod tests {
         let idle = tray_menu(&sample(&[]));
         let labels = idle.iter().find_map(|i| match i {
             MenuItem::Submenu {
+                label,
                 items,
                 enabled: true,
-                ..
-            } => Some(items),
+            } if label == "Send to" => Some(items),
             _ => None,
         });
         let labels: Vec<_> = labels
@@ -197,26 +282,33 @@ mod tests {
         };
         assert_eq!(labels, ["Living room", speaker]);
 
+        let mut active_and_paused = sample(&["a", "b"]);
+        active_and_paused.sessions[1].state = "paused".into();
+        let menu = tray_menu(&active_and_paused);
         assert_eq!(
-            commands(&tray_menu(&sample(&["a", "b"]))),
+            commands(&menu),
             [
+                "session.pause",
                 "receiver.disconnect",
+                "session.resume",
                 "receiver.disconnect",
                 "sessions.stopAll",
                 "media.browse",
+                "settings.update",
                 "app.openSettings",
                 "app.quit"
             ]
         );
-        // Windows keeps the old line.
+        // "No devices found yet" only appears when there are neither targets nor sessions.
         let says_none = |state| {
             let none = |i: &MenuItem| matches!(i, MenuItem::Disabled { label } if label.starts_with("No devices"));
             tray_menu(&state).iter().any(none)
         };
-        assert_eq!(says_none(sample(&["a", "b"])), cfg!(windows));
+        assert!(!says_none(sample(&["a", "b"])));
         let mut nothing = sample(&[]);
         nothing.receivers.clear();
         assert!(says_none(nothing));
+
         let mut busy = sample(&["a", "b"]);
         busy.update = Some(TrayUpdate {
             status: "ready".into(),
@@ -225,10 +317,13 @@ mod tests {
         assert_eq!(
             commands(&tray_menu(&busy)),
             [
+                "session.pause",
                 "receiver.disconnect",
+                "session.pause",
                 "receiver.disconnect",
                 "sessions.stopAll",
                 "media.browse",
+                "settings.update",
                 if cfg!(windows) {
                     "app.installUpdate"
                 } else {
@@ -238,6 +333,64 @@ mod tests {
                 "app.quit"
             ]
         );
+
+        // Fallback display allows sending even when selected_source is None.
+        let mut no_sel = sample(&[]);
+        no_sel.selected_source = None;
+        let send_menu = tray_menu(&no_sel).into_iter().find_map(|i| match i {
+            MenuItem::Submenu {
+                label,
+                enabled,
+                items,
+            } if label == "Send to" => Some((enabled, items)),
+            _ => None,
+        });
+        let (enabled, send_items) = send_menu.unwrap();
+        assert!(enabled);
+        let first_cmd = match &send_items[0] {
+            MenuItem::Action {
+                action: Action::Command(c),
+                ..
+            } => c.clone(),
+            _ => panic!("expected command"),
+        };
+        assert_eq!(
+            first_cmd,
+            json!({
+                "type": "receiver.connect",
+                "receiverId": "a",
+                "source": { "kind": "display", "sourceId": "screen:0:0" }
+            })
+        );
+
+        // Source submenu checks active display or computer sound, and Include sound toggles sendAudio.
+        let mut audio_mode = sample(&[]);
+        audio_mode.selected_source = Some(TraySource {
+            kind: "audio".into(),
+            source_id: String::new(),
+        });
+        audio_mode.settings.send_audio = false;
+        let audio_menu = tray_menu(&audio_mode);
+        let source_items = audio_menu.iter().find_map(|i| match i {
+            MenuItem::Submenu { label, items, .. } if label == "Source" => Some(items),
+            _ => None,
+        });
+        let source_items = source_items.unwrap();
+        assert!(matches!(
+            &source_items[0],
+            MenuItem::Toggle { label, checked: false, action: Action::Command(c) }
+            if label == "Display 1" && c["type"] == "source.select" && c["source"]["sourceId"] == "screen:0:0"
+        ));
+        assert!(matches!(
+            &source_items[2],
+            MenuItem::Toggle { label, checked: true, action: Action::Command(c) }
+            if label == "Computer sound" && c["type"] == "source.select" && c["source"]["kind"] == "audio"
+        ));
+        assert!(audio_menu.iter().any(|i| matches!(
+            i,
+            MenuItem::Toggle { label, checked: false, action: Action::Command(c) }
+            if label == "Include sound" && c == &json!({ "type": "settings.update", "patch": { "sendAudio": true } })
+        )));
     }
 
     #[cfg(target_os = "linux")]

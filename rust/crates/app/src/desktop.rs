@@ -3,7 +3,7 @@
 
 use crate::app::{AppEvent, END_SESSION_LIMIT, SUSPEND_LIMIT, ToCore};
 use farscreen_core::PublishedState;
-use farscreen_model::{AppState, CommandOrigin, SourceSpec, Theme};
+use farscreen_model::{AppState, CaptureSourceKind, CommandOrigin, SourceSpec, Theme};
 use farscreen_shell::{
     CommandResult, NamedSource, Origin, Reply, ShellError, ShellEvent, ShellHandle, ShellHandler,
     ThemeChoice, TrayQueue, TrayQueueItem, TrayReceiver, TraySession, TraySettings, TraySource,
@@ -186,12 +186,18 @@ pub fn tray_state(state: &AppState) -> TrayState {
                 Theme::Dark => ThemeChoice::Dark,
                 Theme::System => ThemeChoice::System,
             },
+            send_audio: state.settings.send_audio,
         },
         selected_source: state.selected_source.as_ref().map(source),
         sources: (state.sources.iter())
             .map(|s| NamedSource {
                 source_id: s.source_id.clone(),
                 name: s.name.clone(),
+                kind: match s.kind {
+                    CaptureSourceKind::Display => "display",
+                    CaptureSourceKind::Window => "window",
+                }
+                .into(),
             })
             .collect(),
         receivers: (state.receivers.iter())

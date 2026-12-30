@@ -371,8 +371,8 @@ async fn merges_airplay_and_raop_of_one_device_and_derives_capabilities() {
     assert_eq!(ap.manufacturer.as_deref(), Some("Apple"));
     // Screen mirroring (feature bit 7) makes the live screen real-time.
     let c = &ap.capabilities;
-    assert!(c.media_video && c.live_video && c.live_latency == LatencyClass::Realtime);
-    assert_eq!(c.subtitles, Some(false));
+    assert!(c.media_video && c.live_video && c.images && c.live_latency == LatencyClass::Realtime);
+    assert_eq!(c.subtitles, Some(true));
     assert_eq!(
         driver
             .id_from_mdns(RAOP_TYPE, "5855CA1AE288@Living Room")
@@ -424,7 +424,7 @@ async fn merges_airplay_and_raop_of_one_device_and_derives_capabilities() {
         driver.live_formats(&r, sound),
         vec![hls(LiveContainer::MpegTs, false, true)]
     );
-    // Limits of the live stream.
+    // Limits of the live stream: AirPlay 2 with HEVC allows 4K@60 up to 25 Mbps.
     let limits = driver.live_limits(&r).expect("limits");
     assert_eq!(
         (
@@ -432,6 +432,29 @@ async fn merges_airplay_and_raop_of_one_device_and_derives_capabilities() {
             limits.max_height,
             limits.max_fps,
             limits.max_video_kbps
+        ),
+        (3840, 2160, 60, 25_000)
+    );
+    let legacy_tv = receiver(draft(
+        &driver,
+        &service(
+            AIRPLAY_TYPE,
+            "Legacy TV",
+            7000,
+            &[
+                ("deviceid", "01:02:03:04:05:06"),
+                ("features", "0x20F7"),
+                ("model", "Xbmc,1"),
+            ],
+        ),
+    ));
+    let legacy_limits = driver.live_limits(&legacy_tv).expect("legacy limits");
+    assert_eq!(
+        (
+            legacy_limits.max_width,
+            legacy_limits.max_height,
+            legacy_limits.max_fps,
+            legacy_limits.max_video_kbps
         ),
         (1920, 1080, 30, 8000)
     );
@@ -669,6 +692,39 @@ async fn media_support_decisions() {
         support(item(MediaKind::Image, "image/webp", None, None)),
         MediaSupport::Unsupported { .. }
     ));
+
+    // Apple TV 4K (AirPlay 2 + feature bit 42 HEVC) allows 4K HEVC remux and E-AC-3 surround.
+    let atv4k = receiver(draft(
+        &driver,
+        &service(
+            AIRPLAY_TYPE,
+            "Living Room",
+            7000,
+            &[
+                ("deviceid", "58:55:CA:1A:E2:88"),
+                ("features", "0x4A7FDFD5,0x3C175FDE"),
+                ("flags", "0x644"),
+                ("model", "AppleTV6,2"),
+            ],
+        ),
+    ));
+    let mut eac3_mkv = item(
+        MediaKind::Video,
+        "video/x-matroska",
+        Some("hevc"),
+        Some("eac3"),
+    );
+    eac3_mkv.audio_channels = Some(6);
+    match driver.media_support(&atv4k, &eac3_mkv) {
+        MediaSupport::Convert { target, .. } => {
+            assert!(target.allow_hevc);
+            assert_eq!(target.max_height, 2160);
+            assert_eq!(target.audio, farscreen_core::ConvertAudio::Eac3);
+            assert_eq!(target.max_audio_channels, 6);
+            assert!(target.needs_ranges);
+        }
+        other => panic!("{other:?}"),
+    }
 }
 
 // ---- legacy ---------------------------------------------------------------------------------------
@@ -1641,4 +1697,89 @@ async fn a_failed_mirroring_attempt_offers_hls_for_a_while() {
         hls(LiveContainer::MpegTs, true, true)
     );
     conn.close().await;
+}
+
+#[tokio::test(flavor = "local")]
+async fn airplay2_tvos26_prefers_play_queue_even_with_video_v1() {
+    let mock = Mock::start(MockOptions {
+        variant: Variant::Atv,
+        transient: true,
+        srcvers: Some("960.13.1".into()),
+        support_queue: true,
+        ..MockOptions::default()
+    });
+    let driver = setup();
+    let r = receiver_of(&driver, &mock);
+    let (conn, w) = connect(&driver, &r, None).await;
+    conn.load(video("http://10.0.0.5:4747/media/t/film.mp4"))
+        .await
+        .expect("load");
+    {
+        let s = mock.state();
+        assert!(
+            s.plays.is_empty(),
+            "tvOS 26 must prefer play-queue over POST /play"
+        );
+        let types: Vec<&str> = s.commands.iter().filter_map(|c| c.str("type")).collect();
+        assert_eq!(types, ["insertPlayQueueItem", "setProperty", "setRate"]);
+    }
+    until("playing from play-queue", || w.is(PlaybackState::Playing)).await;
+    conn.pause().await.expect("pause");
+    until("paused", || w.is(PlaybackState::Paused)).await;
+    conn.play().await.expect("play");
+    until("playing again", || w.is(PlaybackState::Playing)).await;
+    conn.seek(5.0).await.expect("seek");
+    {
+        let s = mock.state();
+        let last_insert = s
+            .commands
+            .iter()
+            .rev()
+            .find(|c| c.str("type") == Some("insertPlayQueueItem"))
+            .and_then(|c| c.dict("item"))
+            .expect("re-queued item on seek");
+        let start = last_insert
+            .dict("Start-Position")
+            .and_then(|t| t.num("value"));
+        assert_eq!(start, Some(5_000_000_000.0));
+    }
+    conn.stop().await.expect("stop");
+    assert_eq!(w.last().map(|s| s.state), Some(PlaybackState::Idle));
+    conn.close().await;
+}
+
+#[tokio::test(flavor = "local")]
+async fn apple_tv_without_photo_bit_uses_live_mirroring_for_images() {
+    let driver = driver_with(
+        ts_raop().0,
+        Setup {
+            mirroring: true,
+            ..Setup::default()
+        },
+    );
+    let r = receiver(draft(
+        &driver,
+        &service(
+            AIRPLAY_TYPE,
+            "Living Room",
+            7000,
+            &[
+                ("deviceid", "92:67:A3:E0:BF:A7"),
+                ("features", "0x4A7FDFD5,0x3C175FDE"),
+                ("flags", "0x644"),
+                ("model", "AppleTV6,2"),
+                ("srcvers", "960.13.1"),
+            ],
+        ),
+    ));
+    assert!(r.capabilities.images);
+    for mime in ["image/jpeg", "image/png"] {
+        assert!(
+            matches!(
+                driver.media_support(&r, &item(MediaKind::Image, mime, None, None)),
+                MediaSupport::Live { .. }
+            ),
+            "{mime} should route through live mirroring"
+        );
+    }
 }

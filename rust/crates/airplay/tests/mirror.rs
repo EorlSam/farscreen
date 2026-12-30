@@ -208,7 +208,7 @@ async fn plaintext_receiver_with_fairplay_aes_ctr_ntp_heartbeat_teardown() {
         assert!(vs.get("shk").is_none());
         let id = integer(vs, "streamConnectionID").expect("an integer id");
         assert!(uri.ends_with(&format!("/{id}")), "{uri}");
-        assert_eq!(integer(vs, "latencyMs"), Some(150));
+        assert_eq!(integer(vs, "latencyMs"), Some(100));
         // RECORD before the media streams (plain control).
         let order: Vec<_> = s
             .requests
@@ -630,7 +630,7 @@ async fn sound_fairplay_receiver_alac_in_aes_cbc_sync_lines_sound_up_with_the_pi
         let s = mock.state();
         let d = &streams(&s.setups[1].1)[0];
         let values = ["type", "ct", "spf", "sr", "audioFormat", "latencyMax"].map(|k| d.num(k));
-        let expected = [96.0, 2.0, 352.0, 44100.0, 262_144.0, 6615.0].map(Some);
+        let expected = [96.0, 2.0, 352.0, 44100.0, 262_144.0, 4410.0].map(Some);
         assert_eq!(values, expected);
         assert_eq!(d.bool("usingScreen"), Some(true));
         assert!(d.get("shk").is_none());
@@ -658,15 +658,15 @@ async fn sound_fairplay_receiver_alac_in_aes_cbc_sync_lines_sound_up_with_the_pi
         let sync = &s.syncs[0];
         assert!(sync.first);
         assert_eq!(sync.kind, 0xd4);
-        assert_eq!(sync.rtp_now.wrapping_sub(sync.playhead), 6615);
+        assert_eq!(sync.rtp_now.wrapping_sub(sync.playhead), 4410);
         s.audio[0].rtp
     };
-    // A sample sounds when a picture captured at the same moment shows: capture + 150 ms.
+    // A sample sounds when a picture captured at the same moment shows: capture + 100 ms.
     let captured_first = written[0] - 352.0 * 1000.0 / 44100.0;
     let plays = mock.audio_play_ms(first_rtp).expect("an NTP sync");
     let after = plays - captured_first;
     assert!(
-        (after - 150.0).abs() < 15.0,
+        (after - 100.0).abs() < 15.0,
         "sound plays {after} ms after capture"
     );
     // A/V: a picture and the last sample of a sound block captured at the same moment are due at

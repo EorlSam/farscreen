@@ -335,6 +335,28 @@ pub fn can_mirror(p: &Profile) -> bool {
         && p.excluded.is_none()
 }
 
+/// Whether `version` (like `770.8.1`) is at least `min`.
+pub fn version_at_least(version: Option<&str>, min: [u32; 3]) -> bool {
+    let text = version.unwrap_or("");
+    let mut parts = [0u32; 3];
+    let mut rest = text;
+    for (i, part) in parts.iter_mut().enumerate() {
+        if i > 0 {
+            match rest.strip_prefix('.') {
+                Some(after) if after.starts_with(|c: char| c.is_ascii_digit()) => rest = after,
+                _ => break,
+            }
+        }
+        let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        if digits == 0 {
+            return false;
+        }
+        *part = rest[..digits].parse().unwrap_or(u32::MAX);
+        rest = &rest[digits..];
+    }
+    parts >= min
+}
+
 /// The receiver's AirPlay version (`srcvers` or `vs`) from its advertisement. Mirroring needs it.
 pub fn source_version_of(meta: &Txt) -> Option<String> {
     ["airplayTxt", "raopTxt"].iter().find_map(|key| {

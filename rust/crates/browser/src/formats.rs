@@ -144,6 +144,7 @@ pub fn browser_media_support(name: &str, playable: &[String], item: &MediaItem) 
     let target = |container, h264, audio, max_height| ConvertTarget {
         container,
         h264,
+        allow_hevc: false,
         audio,
         max_audio_channels: 2,
         max_height,

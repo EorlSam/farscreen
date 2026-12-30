@@ -27,6 +27,94 @@ use tokio::time::Instant;
 
 /// The MIME type of a playlist.
 pub(crate) const HLS_MIME: &str = "application/vnd.apple.mpegurl";
+
+/// One WebVTT subtitle rendition referenced by an HLS master playlist.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HlsSubtitle {
+    pub playlist_url: String,
+    pub label: String,
+    pub language: Option<String>,
+    pub default: bool,
+}
+
+fn escape_hls_attr(value: &str) -> String {
+    value
+        .replace(['\r', '\n'], " ")
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+}
+
+/// A single-segment VOD HLS playlist wrapping one WebVTT file.
+pub(crate) fn subtitle_playlist(vtt_url: &str, duration_sec: f64) -> String {
+    let dur = if duration_sec.is_finite() && duration_sec > 0.0 {
+        duration_sec.clamp(1.0, 86_400.0)
+    } else {
+        3600.0
+    };
+    let target = dur.ceil() as u64;
+    format!(
+        "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:{target}\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXTINF:{dur:.3},\n{vtt_url}\n#EXT-X-ENDLIST\n"
+    )
+}
+
+/// An HLS master playlist referencing the converted video playlist and WebVTT subtitle tracks.
+pub(crate) fn master_playlist(
+    video_url: &str,
+    width: Option<u32>,
+    height: Option<u32>,
+    audio_language: Option<&str>,
+    subtitles: &[HlsSubtitle],
+) -> String {
+    let mut lines = vec![
+        "#EXTM3U".to_owned(),
+        "#EXT-X-VERSION:7".to_owned(),
+        "#EXT-X-INDEPENDENT-SEGMENTS".to_owned(),
+    ];
+    let audio_lang = audio_language.filter(|l| !l.is_empty());
+    let audio_attr = if let Some(lang) = audio_lang {
+        let escaped = escape_hls_attr(lang);
+        lines.push(format!(
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"Audio\",LANGUAGE=\"{escaped}\",DEFAULT=YES,AUTOSELECT=YES"
+        ));
+        ",AUDIO=\"aud\""
+    } else {
+        ""
+    };
+    for sub in subtitles {
+        let name = escape_hls_attr(&sub.label);
+        let lang_val = sub
+            .language
+            .as_deref()
+            .filter(|l| !l.is_empty())
+            .or(if sub.default {
+                Some(audio_lang.unwrap_or("en"))
+            } else {
+                None
+            });
+        let lang = lang_val
+            .map(|l| format!("LANGUAGE=\"{}\",", escape_hls_attr(l)))
+            .unwrap_or_default();
+        let forced = if sub.default { "YES" } else { "NO" };
+        let uri = escape_hls_attr(&sub.playlist_url);
+        lines.push(format!(
+            "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"{name}\",{lang}DEFAULT=NO,AUTOSELECT=YES,FORCED={forced},URI=\"{uri}\""
+        ));
+    }
+    let bandwidth = if height.unwrap_or(1080) > 1080 {
+        16_000_000
+    } else {
+        8_000_000
+    };
+    let res = match (width, height) {
+        (Some(w), Some(h)) if w > 0 && h > 0 => format!(",RESOLUTION={w}x{h}"),
+        _ => String::new(),
+    };
+    lines.push(format!(
+        "#EXT-X-STREAM-INF:BANDWIDTH={bandwidth}{res}{audio_attr},CLOSED-CAPTIONS=NONE,SUBTITLES=\"subs\""
+    ));
+    lines.push(video_url.to_owned());
+    lines.join("\n") + "\n"
+}
 /// Segments that must exist before the playlist is handed out, unless the conversion ended.
 const MIN_SEGMENTS: usize = 2;
 const SEGMENT_SEC: u32 = 4;

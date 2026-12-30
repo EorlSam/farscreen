@@ -17,9 +17,10 @@ use windows::{
                 NOTIFYICONDATAW, NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect, Shell_NotifyIconW,
             },
             WindowsAndMessaging::{
-                AppendMenuW, CreatePopupMenu, DestroyMenu, HMENU, MF_GRAYED, MF_POPUP,
-                MF_SEPARATOR, MF_STRING, SM_CXICON, SM_CXSMICON, SYSTEM_METRICS_INDEX,
-                SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_NULL,
+                AppendMenuW, CreatePopupMenu, DestroyMenu, HMENU, MF_CHECKED, MF_GRAYED, MF_POPUP,
+                MF_SEPARATOR, MF_STRING, MF_UNCHECKED, SM_CXICON, SM_CXSMICON,
+                SYSTEM_METRICS_INDEX, SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+                TrackPopupMenuEx, WM_NULL,
             },
         },
     },
@@ -280,6 +281,15 @@ impl Menu {
                             actions.len(),
                             PCWSTR(wide(label).as_ptr()),
                         )?;
+                    }
+                    MenuItem::Toggle {
+                        label,
+                        checked,
+                        action,
+                    } => {
+                        actions.push(action.clone());
+                        let flags = MF_STRING | if *checked { MF_CHECKED } else { MF_UNCHECKED };
+                        AppendMenuW(menu.0, flags, actions.len(), PCWSTR(wide(label).as_ptr()))?;
                     }
                     MenuItem::Submenu {
                         label,

@@ -263,6 +263,7 @@ pub(crate) fn media_support(receiver: &Receiver, item: &MediaItem, surround: boo
             target: ConvertTarget {
                 container: ConvertContainer::Mp3,
                 h264: false,
+                allow_hevc: false,
                 audio: ConvertAudio::Mp3,
                 max_audio_channels: 2,
                 max_height: 0,
@@ -301,6 +302,7 @@ pub(crate) fn media_support(receiver: &Receiver, item: &MediaItem, surround: boo
         target: ConvertTarget {
             container: ConvertContainer::Mp4,
             h264: true,
+            allow_hevc: false,
             audio: ConvertAudio::Aac,
             max_audio_channels: 2,
             max_height: info.limits.max_height.min(1080),

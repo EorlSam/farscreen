@@ -61,6 +61,10 @@ pub struct MockOptions {
     pub play_delay_ms: u64,
     /// Legacy: answer `GET /info` like an Apple TV 3 (AppleTV3,2, 220.68) does.
     pub apple_tv3: bool,
+    /// AirPlay 2: override the advertised `srcvers` (e.g. `"960.13.1"` for tvOS 26.6.1).
+    pub srcvers: Option<String>,
+    /// AirPlay 2: emit play-queue notifications/events like `Variant::Tv` even for `Variant::Atv`.
+    pub support_queue: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -436,7 +440,7 @@ impl Mock {
 
     /// Playback finished, or was stopped with the TV's remote.
     pub fn end_playback(&self, at_end: bool) {
-        let tv = self.shared.o.variant == Variant::Tv;
+        let tv = self.shared.o.variant == Variant::Tv || self.shared.o.support_queue;
         {
             let mut s = self.state();
             if at_end
@@ -594,9 +598,16 @@ impl Shared {
                 }
             }
             Variant::Atv => {
-                put("features", "0x4A7FDFD5,0x3C155FDE");
+                put(
+                    "features",
+                    if self.o.support_queue {
+                        "0x4A7FDFD5,0x3C175FDE"
+                    } else {
+                        "0x4A7FDFD5,0x3C155FDE"
+                    },
+                );
                 put("model", "AppleTV6,2");
-                put("srcvers", "770.8.1");
+                put("srcvers", self.o.srcvers.as_deref().unwrap_or("770.8.1"));
                 let flags = if self.o.password.is_some() {
                     "0x80"
                 } else if self.o.transient {

@@ -17,7 +17,9 @@ use crate::pairing::{
     legacy_pair_verify, transient_pair,
 };
 use crate::plist::{self, Dict, Value};
-use crate::profile::{AuthMode, Profile, can_mirror, device_id_text, source_version_of};
+use crate::profile::{
+    AuthMode, Profile, can_mirror, device_id_text, source_version_of, version_at_least,
+};
 use crate::util::{error, uuid};
 use crate::wire::{RequestOptions, Wire, WireReply, WireResponse};
 use farscreen_core::{
@@ -804,7 +806,34 @@ impl Conn {
     ) -> Result<()> {
         session.start().await?;
         self.current(generation)?;
-        let mut use_queue = !self.profile().video_v1;
+        let forced = std::env::var("FARSCREEN_AIRPLAY_VIDEO_MODE").ok();
+        let forced_mode = forced.as_deref().map(str::trim);
+        let mut use_queue = match forced_mode {
+            Some("queue") if self.profile().video_v2 => true,
+            Some("play") if self.profile().video_v1 => false,
+            _ => {
+                !self.profile().video_v1
+                    || (self.profile().video_v2
+                        && version_at_least(
+                            source_version_of(&self.ctx.receiver.meta).as_deref(),
+                            [800, 0, 0],
+                        ))
+            }
+        };
+        if use_queue && let Err(e) = session.open_remote_control().await {
+            if e.code == ErrorCode::Rejected
+                && self.profile().video_v1
+                && forced_mode != Some("queue")
+            {
+                tracing::debug!(
+                    "play-queue setup refused ({}): falling back to POST /play",
+                    e.message
+                );
+                use_queue = false;
+            } else {
+                return Err(e);
+            }
+        }
         if !use_queue {
             let res = self
                 .retry500(generation, || self.post_play(wire, &request))

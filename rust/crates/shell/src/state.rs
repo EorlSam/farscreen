@@ -15,10 +15,25 @@ pub struct TrayState {
     pub update: Option<TrayUpdate>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct TraySettings {
     pub theme: ThemeChoice,
+    #[serde(default = "default_true")]
+    pub send_audio: bool,
+}
+
+impl Default for TraySettings {
+    fn default() -> Self {
+        Self {
+            theme: ThemeChoice::System,
+            send_audio: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -44,6 +59,8 @@ pub struct TraySource {
 pub struct NamedSource {
     pub source_id: String,
     pub name: String,
+    /// `display` or `window`.
+    pub kind: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -195,9 +212,11 @@ pub(crate) mod tests {
             source_id: "screen:0:0".into(),
         };
         TrayState {
+            settings: TraySettings::default(),
             sources: vec![NamedSource {
                 source_id: "screen:0:0".into(),
                 name: "Display 1".into(),
+                kind: "display".into(),
             }],
             selected_source: Some(display.clone()),
             receivers: vec![

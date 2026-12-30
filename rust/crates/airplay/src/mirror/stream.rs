@@ -15,7 +15,7 @@
 //!   [40:48] video packet: PTP time line id; codec packet: width, height (float32)
 //!   [56:64] codec packet: width, height (float32)
 
-use super::{MediaState, VIDEO_LEAD_MS};
+use super::MediaState;
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TrySendError};
 use farscreen_core::{EncodedPicture, H264Config, MirrorFormat, VideoWriter};
 use farscreen_crypto::aes::AesCtr;
@@ -33,8 +33,9 @@ const HEADER_SIZE: usize = 128;
 const PACKET_VIDEO: u8 = 0;
 const PACKET_CODEC: u8 = 1;
 const PACKET_HEARTBEAT: u8 = 2;
-/// Bytes waiting for the data connection before pictures are dropped (a second at 8 Mbit/s).
-const MAX_QUEUED_BYTES: usize = 1024 * 1024;
+/// Bounds on queued picture bytes waiting for the data connection (about 1 s of bitrate).
+const MIN_QUEUED_BYTES: usize = 1024 * 1024;
+const MAX_QUEUED_BYTES_CAP: usize = 4 * 1024 * 1024;
 const MAX_QUEUED_PICTURES: usize = 128;
 const HEARTBEAT: Duration = Duration::from_secs(1);
 /// How often the thread looks at the socket when no picture comes.
@@ -207,6 +208,7 @@ impl From<io::Error> for Lost {
 struct Writer {
     state: Arc<MediaState>,
     queued: Arc<AtomicUsize>,
+    max_queued_bytes: usize,
     to: Sender<EncodedPicture>,
     key_frames: mpsc::Sender<()>,
     wait_key: bool,
@@ -225,7 +227,7 @@ impl VideoWriter for Writer {
             self.drop_picture();
             return;
         }
-        if queued > 0 && queued.saturating_add(size) > MAX_QUEUED_BYTES {
+        if queued > 0 && queued.saturating_add(size) > self.max_queued_bytes {
             // The network is behind: drop until the next key frame rather than queue up delay.
             self.drop_picture();
             return;
@@ -265,9 +267,13 @@ pub(crate) fn start(
     let _ = socket.set_nodelay(true);
     let (to, from) = crossbeam_channel::bounded(MAX_QUEUED_PICTURES);
     let queued = Arc::new(AtomicUsize::new(0));
+    let max_queued_bytes = (format.max_video_kbps as usize)
+        .saturating_mul(125)
+        .clamp(MIN_QUEUED_BYTES, MAX_QUEUED_BYTES_CAP);
     let writer = Writer {
         state: state.clone(),
         queued: queued.clone(),
+        max_queued_bytes,
         to,
         key_frames: key_frames.clone(),
         wait_key: true,
@@ -407,7 +413,7 @@ impl Pictures {
         let now = self.state.clock.now();
         let captured = self.state.clock.media_ms(picture.captured, now);
         // PTP: nothing can be placed before the receiver's clock is known.
-        let Some((at, timeline)) = self.state.clock.picture(captured + VIDEO_LEAD_MS) else {
+        let Some((at, timeline)) = self.state.clock.picture(captured + self.state.lead_ms) else {
             return Ok(());
         };
         // Strictly increasing: the receiver decodes in timestamp order.
@@ -454,7 +460,7 @@ impl Pictures {
         let sample = Sample {
             encode: (self.state.clock.media_ms(picture.encoded, now) - captured).max(0.0),
             deliver: now - self.state.clock.media_ms(picture.encoded, now),
-            late: now - captured > VIDEO_LEAD_MS,
+            late: now - captured > self.state.lead_ms,
             bytes: body.len(),
         };
         let totals = Totals {

@@ -202,6 +202,7 @@ fn convert(reason: &str, target: ConvertTarget) -> MediaSupport {
 const MP4_TARGET: ConvertTarget = ConvertTarget {
     container: ConvertContainer::Mp4,
     h264: true,
+    allow_hevc: false,
     audio: ConvertAudio::Aac,
     max_audio_channels: 2,
     max_height: 1080,
@@ -217,6 +218,7 @@ const TV_TARGET: ConvertTarget = ConvertTarget {
 const MP3_TARGET: ConvertTarget = ConvertTarget {
     container: ConvertContainer::Mp3,
     h264: false,
+    allow_hevc: false,
     audio: ConvertAudio::Mp3,
     max_audio_channels: 2,
     max_height: 0,
@@ -1012,4 +1014,99 @@ async fn an_embedded_subtitle_extraction_ends_with_its_delivery() {
     })
     .await;
     waiting.abort();
+}
+
+#[tokio::test(flavor = "local")]
+async fn airplay_hls_wraps_converted_and_direct_videos_with_webvtt_master_playlist() {
+    let rig = Rig::new(true, true);
+    rig.library.refresh_tools().await;
+    let mkv = rig.file("Film.mkv", data("mkv-plain.mkv"));
+    let mp4 = rig.file("Clip.mp4", data("mp4-plain.mp4"));
+    rig.file("Clip.en.srt", "1\n00:00:01,000 --> 00:00:02,000\nHello\n");
+    let items = rig.add(&[&mkv, &mp4]).await;
+    let (film, clip) = (&items[0], &items[1]);
+    let mut atv = tv();
+    atv.family = ReceiverFamily::Airplay;
+    atv.capabilities.subtitles = Some(true);
+
+    let airplay_target = ConvertTarget {
+        container: ConvertContainer::Mp4,
+        h264: true,
+        allow_hevc: true,
+        audio: ConvertAudio::Eac3,
+        max_audio_channels: 6,
+        max_height: 2160,
+        needs_ranges: true,
+    };
+    let ap_convert = driver(
+        ReceiverFamily::Airplay,
+        convert("Remux for AirPlay.", airplay_target),
+        true,
+    );
+    rig.library.set_current(Some(&film.id));
+    rig.library.set_subtitle(Some(&film.subtitles[0].id));
+    let prepared = rig.prepare(film, &atv, &ap_convert, 0.0).await;
+    let (req, converted) = url_of(&prepared);
+    assert!(converted);
+    assert_eq!(req.mime, "application/vnd.apple.mpegurl");
+    let (master_bytes, master_opts) = rig.published(&req.url).unwrap();
+    assert_eq!(master_opts.mime, "application/vnd.apple.mpegurl");
+    let master = String::from_utf8(master_bytes).unwrap();
+    assert!(master.contains("#EXT-X-MEDIA:TYPE=SUBTITLES"));
+    assert!(master.contains("#EXT-X-MEDIA:TYPE=AUDIO"));
+    assert!(master.contains("AUDIO=\"aud\""));
+    assert!(master.contains("DEFAULT=NO,AUTOSELECT=YES,FORCED=YES"));
+    assert!(master.contains("CLOSED-CAPTIONS=NONE"));
+    assert!(master.contains("/index.m3u8"));
+    let vtt_res = rig.get(&req.subtitles[0].url).await;
+    let vtt = String::from_utf8(vtt_res.body).unwrap();
+    assert!(vtt.contains("X-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:0"));
+    drop(prepared);
+
+    // Direct MP4 with an active subtitle switches to lossless HLS remux for AirPlay.
+    let ap_direct = driver(
+        ReceiverFamily::Airplay,
+        MediaSupport::Direct {
+            mime: "video/mp4".into(),
+        },
+        true,
+    );
+    rig.library.set_current(Some(&clip.id));
+    rig.library.set_subtitle(Some(&clip.subtitles[0].id));
+    let prepared_mp4 = rig.prepare(clip, &atv, &ap_direct, 0.0).await;
+    let (mp4_req, mp4_converted) = url_of(&prepared_mp4);
+    assert!(mp4_converted);
+    assert_eq!(mp4_req.mime, "application/vnd.apple.mpegurl");
+    let (mp4_master_bytes, _) = rig.published(&mp4_req.url).unwrap();
+    let mp4_master = String::from_utf8(mp4_master_bytes).unwrap();
+    assert!(mp4_master.contains("LANGUAGE=\"en\""));
+    assert!(mp4_master.contains("#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"Audio\",LANGUAGE=\"en\",DEFAULT=YES,AUTOSELECT=YES"));
+    assert!(mp4_master.contains("DEFAULT=NO,AUTOSELECT=YES,FORCED=YES"));
+    let (sidecar_vtt_bytes, _) = rig.published(&mp4_req.subtitles[0].url).unwrap();
+    let sidecar_vtt = String::from_utf8(sidecar_vtt_bytes).unwrap();
+    assert!(sidecar_vtt.contains("X-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:0"));
+}
+
+#[tokio::test(flavor = "local")]
+async fn airplay_image_live_support_recaptures_with_ffmpeg() {
+    let rig = Rig::new(true, true);
+    rig.library.refresh_tools().await;
+    let jpg = rig.file("Photo.jpg", b"\xff\xd8\xff\xe0test");
+    let item = rig.add(&[&jpg]).await.remove(0);
+    let mut atv = tv();
+    atv.family = ReceiverFamily::Airplay;
+    atv.capabilities.images = true;
+    atv.capabilities.live_video = true;
+    let ap_live = driver(
+        ReceiverFamily::Airplay,
+        MediaSupport::Live {
+            reason: "Living Room shows pictures over screen mirroring.".into(),
+        },
+        true,
+    );
+    let prepared = rig.prepare(&item, &atv, &ap_live, 0.0).await;
+    let input = input_of(&prepared);
+    assert!(input.has_video);
+    assert_eq!(input.ffmpeg.as_deref(), Some(Path::new(FFMPEG)));
+    assert_eq!(input.start_sec, 0.0);
 }

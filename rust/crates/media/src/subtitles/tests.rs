@@ -131,3 +131,19 @@ fn sidecar_discovery_same_base_name_language_codes_forced_unique_labels() {
     assert_eq!(tracks.map(|t| t.label), ["English", "English (2)"]);
     assert!(find_sidecars(&dir.path().join("missing").join("x.mkv")).is_empty());
 }
+
+#[test]
+fn hls_timestamp_map_is_added_once_after_webvtt_header() {
+    let plain = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n";
+    let mapped = with_hls_timestamp_map(plain);
+    assert_eq!(
+        mapped,
+        "WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:0\n\n00:00:01.000 --> 00:00:02.000\nHello\n"
+    );
+    assert_eq!(with_hls_timestamp_map(&mapped), mapped);
+    let bom_crlf = "\u{feff}WEBVTT\r\n\r\n00:00:01.000 --> 00:00:02.000\r\nHi\r\n";
+    assert_eq!(
+        with_hls_timestamp_map(bom_crlf),
+        "WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:0\n\n00:00:01.000 --> 00:00:02.000\nHi\n"
+    );
+}

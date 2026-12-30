@@ -431,13 +431,29 @@ impl HttpServer {
                     false => HeaderMap::new(),
                 };
                 let (parts, _body) = request.into_parts();
+                let method = parts.method.clone();
+                let range = parts
+                    .headers
+                    .get(header::RANGE)
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_owned);
                 let request = HttpRequest {
                     method: parts.method,
                     uri,
                     headers: parts.headers,
                     remote,
                 };
-                (self.dispatch(request, &path).await, first)
+                let reply = self.dispatch(request, &path).await;
+                if path.starts_with("/media/") || path.starts_with("/sub/") {
+                    tracing::debug!(
+                        "http {} {} -> {} (range={:?})",
+                        method,
+                        path,
+                        reply.status.as_u16(),
+                        range
+                    );
+                }
+                (reply, first)
             }
         };
         let live = matches!(reply.body, Body::Live(_)) && !asked.method_is_head;

@@ -148,6 +148,28 @@ pub fn normalize_language(raw: Option<&str>) -> Option<String> {
     Some(out.join("-"))
 }
 
+/// ISO 639-2 code for ffmpeg stream metadata (e.g. `"en"` or `"en-US"` -> `"eng"`).
+pub(crate) fn iso639_2(tag: &str) -> String {
+    let primary = tag
+        .trim()
+        .replace('_', "-")
+        .split('-')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let deprecated = ["iw", "in", "ji", "jw", "mo"];
+    if let Some((from, _)) = ISO3
+        .iter()
+        .find(|(from, to)| *to == primary && !deprecated.contains(from) && from.len() == 3)
+    {
+        return (*from).to_owned();
+    }
+    if primary.len() == 3 && primary.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return primary;
+    }
+    "eng".to_owned()
+}
+
 /// "English", "Brazilian Portuguese" and so on, or `None` when unknown. A tag whose region has
 /// no name of its own gets the name of its language (`Intl` added the region in brackets).
 pub fn language_name(tag: Option<&str>) -> Option<&'static str> {
@@ -227,5 +249,16 @@ mod tests {
         assert_eq!(language_name(Some("en-IN")), Some("English"));
         assert_eq!(language_name(Some("tlh")), None);
         assert_eq!(language_name(None), None);
+    }
+
+    #[test]
+    fn iso639_2_maps_common_tags_and_falls_back_to_eng() {
+        assert_eq!(iso639_2("en"), "eng");
+        assert_eq!(iso639_2("en-US"), "eng");
+        assert_eq!(iso639_2("es"), "spa");
+        assert_eq!(iso639_2("de"), "ger");
+        assert_eq!(iso639_2("pt_BR"), "por");
+        assert_eq!(iso639_2("jpn"), "jpn");
+        assert_eq!(iso639_2("xx"), "eng");
     }
 }

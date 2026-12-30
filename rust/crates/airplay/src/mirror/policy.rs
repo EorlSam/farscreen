@@ -4,7 +4,7 @@
 
 use super::clock::Timing;
 use crate::plist::{Dict, Value};
-use crate::profile::has_bit;
+use crate::profile::{has_bit, version_at_least};
 use farscreen_core::MirrorFormat;
 
 const FAIRPLAY_SAP: u32 = 14;
@@ -16,7 +16,7 @@ const CORE_UTILS_BITS: [u32; 4] = [38, 43, 46, 48];
 pub(crate) const MIN_MIRROR_FPS: u32 = 10;
 /// Lowest display rate believed; anything below is a misread value, not a display.
 const MIN_DISPLAY_FPS: f64 = 10.0;
-const MAX_KBPS: u32 = 8000;
+const MAX_KBPS: u32 = 25_000;
 /// When the receiver does not tell its display: the configuration known to work on Apple TV.
 const FALLBACK_DISPLAY: DisplayInfo = DisplayInfo {
     width: 1280,
@@ -33,28 +33,6 @@ pub(crate) struct Policy {
     pub timing: Timing,
     pub record_before_media_setup: bool,
     pub audio_stream_connections: bool,
-}
-
-/// Whether `version` (like `770.8.1`) is at least `min`.
-fn version_at_least(version: Option<&str>, min: [u32; 3]) -> bool {
-    let text = version.unwrap_or("");
-    let mut parts = [0u32; 3];
-    let mut rest = text;
-    for (i, part) in parts.iter_mut().enumerate() {
-        if i > 0 {
-            match rest.strip_prefix('.') {
-                Some(after) if after.starts_with(|c: char| c.is_ascii_digit()) => rest = after,
-                _ => break,
-            }
-        }
-        let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-        if digits == 0 {
-            return false;
-        }
-        *part = rest[..digits].parse().unwrap_or(u32::MAX);
-        rest = &rest[digits..];
-    }
-    parts >= min
 }
 
 /// The policy for a receiver with these features. `encrypted`: the control connection is paired.
@@ -99,28 +77,35 @@ pub(crate) fn mirror_format(want: MirrorFormat, display: Option<DisplayInfo>) ->
     }
 }
 
-/// The first display of an `/info` dictionary, or `None` without a usable size.
+/// The largest usable display of an `/info` dictionary (preferring `widthPixelsMax`/
+/// `heightPixelsMax` over `widthPixels`/`heightPixels`), or `None` without a usable size.
 pub(crate) fn display_of(info: Option<&Dict>) -> Option<DisplayInfo> {
-    let display = match info?.get("displays") {
-        Some(Value::Array(displays)) => displays.first()?.as_dict()?,
+    let displays = match info?.get("displays") {
+        Some(Value::Array(displays)) => displays,
         _ => return None,
     };
-    let pick = |keys: &[&str]| {
-        keys.iter()
-            .filter_map(|k| display.num(k))
-            .find(|v| *v > 0.0)
-            .unwrap_or(0.0)
-    };
-    let width = pick(&["widthPixels", "width"]);
-    let height = pick(&["heightPixels", "height"]);
-    if width <= 0.0 || height <= 0.0 {
-        return None;
-    }
-    Some(DisplayInfo {
-        width: width as u32,
-        height: height as u32,
-        fps: display_rate(pick(&["maxFPS"]), pick(&["refreshRate"])),
-    })
+    displays
+        .iter()
+        .filter_map(Value::as_dict)
+        .filter_map(|display| {
+            let pick = |keys: &[&str]| {
+                keys.iter()
+                    .filter_map(|k| display.num(k))
+                    .find(|v| *v > 0.0)
+                    .unwrap_or(0.0)
+            };
+            let width = pick(&["widthPixelsMax", "widthPixels", "width"]);
+            let height = pick(&["heightPixelsMax", "heightPixels", "height"]);
+            if width <= 0.0 || height <= 0.0 {
+                return None;
+            }
+            Some(DisplayInfo {
+                width: width as u32,
+                height: height as u32,
+                fps: display_rate(pick(&["maxFPS"]), pick(&["refreshRate"])),
+            })
+        })
+        .max_by_key(|d| (u64::from(d.width) * u64::from(d.height), d.fps))
 }
 
 /// Frames per second of a receiver display. `maxFPS` is a rate. `refreshRate` is the time of one
@@ -247,7 +232,7 @@ mod tests {
     #[test]
     fn edges_of_format_and_versions() {
         // A display rate of 0 counts as unknown; the tighter side sets the scale; bitrates stay
-        // within 500 and 8000.
+        // within 500 and 25000.
         let zero = DisplayInfo {
             width: 640,
             height: 360,
@@ -261,7 +246,11 @@ mod tests {
         assert_eq!(mirror_format(WANT, None).max_video_kbps, 6000);
         assert_eq!(
             mirror_format(format(1280, 720, 30, 20000), None).max_video_kbps,
-            8000
+            20000
+        );
+        assert_eq!(
+            mirror_format(format(1280, 720, 30, 40000), None).max_video_kbps,
+            25000
         );
         assert!(version_at_least(Some("354.54.6"), [354, 54, 6]));
         assert!(version_at_least(Some("355"), [354, 54, 6]));
@@ -270,5 +259,50 @@ mod tests {
         assert!(!version_at_least(None, [354, 54, 6]));
         assert!(display_of(None).is_none());
         assert!(display_of(Some(&info(Dict::new().with("width", 0)))).is_none());
+
+        // AppleTV6,2 tvOS 26.6.1 advertises 1280x720 in widthPixels/heightPixels and 1920x1080 in
+        // widthPixelsMax/heightPixelsMax.
+        let atv_4k = display_of(Some(&info(
+            Dict::new()
+                .with("widthPixels", 1280)
+                .with("heightPixels", 720)
+                .with("widthPixelsMax", 1920)
+                .with("heightPixelsMax", 1080)
+                .with("maxFPS", 60),
+        )));
+        assert_eq!(
+            atv_4k,
+            Some(DisplayInfo {
+                width: 1920,
+                height: 1080,
+                fps: 60,
+            })
+        );
+        // When multiple displays are listed, pick the largest usable resolution (then highest fps).
+        let multi = Dict::new().with(
+            "displays",
+            vec![
+                Value::Dict(
+                    Dict::new()
+                        .with("widthPixels", 1280)
+                        .with("heightPixels", 720)
+                        .with("maxFPS", 60),
+                ),
+                Value::Dict(
+                    Dict::new()
+                        .with("widthPixels", 1920)
+                        .with("heightPixels", 1080)
+                        .with("maxFPS", 60),
+                ),
+            ],
+        );
+        assert_eq!(
+            display_of(Some(&multi)),
+            Some(DisplayInfo {
+                width: 1920,
+                height: 1080,
+                fps: 60,
+            })
+        );
     }
 }

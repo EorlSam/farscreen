@@ -13,11 +13,13 @@
 //! CoreUtils pairing (Apple TV, AirPlay 2 TVs), otherwise with AES-128-CTR keyed from the stream
 //! key that FairPlay hands over (or the descriptor's shk).
 
+use super::MediaState;
+#[cfg(test)]
+use super::VIDEO_LEAD_MS;
 use super::audio::{self, AudioSetup, Security};
 use super::clock::{Clock, Timing};
 use super::policy::{DisplayInfo, Policy, display_of, mirror_format, mirror_policy};
 use super::stream::{self, Lost, PictureCipher};
-use super::{MediaState, VIDEO_LEAD_MS};
 use crate::ap2::SenderInfo;
 use crate::mirroring::{MirrorError, MirrorStart};
 use crate::pairing::event_keys;
@@ -58,7 +60,14 @@ const WSAEMSGSIZE: i32 = 10040;
 const AUDIO_CT_ALAC: i32 = 2;
 const AUDIO_FORMAT_ALAC: u32 = 0x40000;
 /// Sound plays this long after its capture: as late as the picture.
+#[cfg(test)]
 const AUDIO_LATENCY_FRAMES: u32 = (VIDEO_LEAD_MS as u32 * SAMPLE_RATE).div_ceil(1000);
+
+fn audio_latency_frames(lead_ms: f64) -> u32 {
+    ((lead_ms * f64::from(SAMPLE_RATE)) / 1000.0)
+        .ceil()
+        .max(0.0) as u32
+}
 
 /// A random 63-bit stream id (receivers print it as unsigned decimal).
 fn stream_id(random: Random) -> u64 {
@@ -185,7 +194,8 @@ impl Session {
         if o.ntp_timing {
             policy.timing = Timing::Ntp;
         }
-        let state = Arc::new(MediaState::new(Clock::new(policy.timing)));
+        let lead_ms = super::video_lead_ms();
+        let state = Arc::new(MediaState::new(Clock::new(policy.timing), lead_ms));
         let host = if o.host.contains(':') {
             format!("[{}]", o.host)
         } else {
@@ -411,7 +421,10 @@ impl Session {
                 .with("audioMode", "default")
                 .with("usingScreen", true)
                 .with("latencyMin", 0)
-                .with("latencyMax", AUDIO_LATENCY_FRAMES as i32);
+                .with(
+                    "latencyMax",
+                    audio_latency_frames(self.state.lead_ms) as i32,
+                );
             if connections {
                 if let Some(key) = audio_key {
                     s.insert("shk", key.to_vec());
@@ -517,7 +530,7 @@ impl Session {
         let mut video = Dict::new()
             .with("type", 110)
             .with("streamConnectionID", Value::Integer(video_id.into()))
-            .with("latencyMs", VIDEO_LEAD_MS as i32)
+            .with("latencyMs", self.state.lead_ms.round() as i32)
             .with("shiv", eiv.to_vec())
             .with("timestampInfo", timestamps);
         // On a plain control connection a FairPlay receiver gets the key from the ekey only.
@@ -621,7 +634,7 @@ impl Session {
             data_to: SocketAddr::new(self.ip, data_port),
             control_to: SocketAddr::new(self.ip, control_port),
             security,
-            latency_frames: AUDIO_LATENCY_FRAMES,
+            latency_frames: audio_latency_frames(self.state.lead_ms),
         };
         let target = audio::start(setup, self.state.clone()).map_err(port_error)?;
         self.state.sound.store(true, Relaxed);
@@ -1037,7 +1050,7 @@ mod tests {
 
     #[test]
     fn sound_latency_matches_the_picture_lead() {
-        assert_eq!(AUDIO_LATENCY_FRAMES, 6615);
+        assert_eq!(AUDIO_LATENCY_FRAMES, 4410);
         assert_eq!(clock_id(Some(&Value::Integer(-1))), Some(u64::MAX));
         assert_eq!(clock_id(Some(&Value::Real(5.0))), Some(5));
         assert_eq!(clock_id(Some(&Value::Real(5.5))), None);

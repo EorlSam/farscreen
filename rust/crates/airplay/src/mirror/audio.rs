@@ -498,7 +498,7 @@ mod tests {
         };
         let clock = super::super::clock::Clock::new(Timing::Ntp);
         let mut sound = Sound {
-            state: Arc::new(MediaState::new(clock)),
+            state: Arc::new(MediaState::new(clock, super::super::VIDEO_LEAD_MS)),
             setup,
             cipher: Cipher::None,
             seq: 2,

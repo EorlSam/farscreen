@@ -10,7 +10,7 @@ use std::{
 
 use ksni::{
     Category, OfflineReason, ToolTip, Tray, TrayMethods,
-    menu::{MenuItem as Item, StandardItem, SubMenu},
+    menu::{CheckmarkItem, MenuItem as Item, StandardItem, SubMenu},
 };
 use tokio::{
     sync::watch,
@@ -98,6 +98,17 @@ fn item(from: &MenuItem) -> Item<Icon> {
         .into(),
         MenuItem::Action { label, action } => StandardItem {
             label: label.clone(),
+            activate: chosen(action.clone()),
+            ..Default::default()
+        }
+        .into(),
+        MenuItem::Toggle {
+            label,
+            checked,
+            action,
+        } => CheckmarkItem {
+            label: label.clone(),
+            checked: *checked,
             activate: chosen(action.clone()),
             ..Default::default()
         }

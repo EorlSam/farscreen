@@ -172,6 +172,7 @@ pub enum MediaSupport {
 pub struct ConvertTarget {
     pub container: ConvertContainer,
     pub h264: bool,
+    pub allow_hevc: bool,
     pub audio: ConvertAudio,
     pub max_audio_channels: u32,
     pub max_height: u32,

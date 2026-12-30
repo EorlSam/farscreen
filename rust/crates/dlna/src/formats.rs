@@ -208,6 +208,7 @@ pub(crate) fn media_support(receiver: &Receiver, item: &MediaItem) -> MediaSuppo
         target: ConvertTarget {
             container,
             h264,
+            allow_hevc: false,
             audio,
             max_audio_channels,
             max_height: if h264 { 1080 } else { 0 },

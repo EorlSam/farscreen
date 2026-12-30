@@ -294,6 +294,7 @@ fn conversion_targets_follow_the_sink() {
         ConvertTarget {
             container: ConvertContainer::Mp4,
             h264: false,
+            allow_hevc: false,
             audio: ConvertAudio::Aac,
             max_audio_channels: 2,
             max_height: 0,

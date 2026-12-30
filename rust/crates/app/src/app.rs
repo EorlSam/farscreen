@@ -403,7 +403,7 @@ impl App {
                 .set_value(LAUNCHED_KEY, Some(Value::Bool(true)));
         }
         if let Some(shell) = self.shell()
-            && (first_run || self.profile.show_panel)
+            && (!self.profile.hidden || self.profile.show_panel)
         {
             // Without a window it would look as if Farscreen had not started.
             shell.show_panel();
