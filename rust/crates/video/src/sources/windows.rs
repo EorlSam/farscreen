@@ -16,9 +16,9 @@ use windows::Win32::Graphics::Gdi::{
     HDC, HMONITOR, MONITORINFOEXW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GW_OWNER, GWL_EXSTYLE, GetClassNameW, GetWindow, GetWindowLongW, GetWindowTextW,
-    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, MONITORINFOF_PRIMARY,
-    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    EnumChildWindows, EnumWindows, GW_OWNER, GWL_EXSTYLE, GetClassNameW, GetWindow, GetWindowLongW,
+    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
+    MONITORINFOF_PRIMARY, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, PCWSTR};
 
@@ -38,6 +38,48 @@ pub(super) fn is_open(handle: isize) -> bool {
 
 pub(super) fn is_minimised(handle: isize) -> bool {
     unsafe { IsIconic(HWND(handle as *mut _)) }.as_bool()
+}
+
+pub(super) fn window_pid(handle: isize) -> Option<u32> {
+    let hwnd = HWND(handle as *mut _);
+    // SAFETY: IsWindow checks validity before querying process/class metadata.
+    unsafe {
+        if !IsWindow(Some(hwnd)).as_bool() {
+            return None;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        let mut class = [0u16; 256];
+        let len = GetClassNameW(hwnd, &mut class).max(0) as usize;
+        if String::from_utf16_lossy(&class[..len]) == "ApplicationFrameWindow" {
+            let mut found = (pid, None::<u32>);
+            let _ = EnumChildWindows(
+                Some(hwnd),
+                Some(find_core_window_pid),
+                LPARAM(&raw mut found as isize),
+            );
+            if let Some(child_pid) = found.1 {
+                pid = child_pid;
+            }
+        }
+        (pid != 0 && pid != std::process::id()).then_some(pid)
+    }
+}
+
+unsafe extern "system" fn find_core_window_pid(hwnd: HWND, state: LPARAM) -> BOOL {
+    // SAFETY: pointer points to stack tuple valid for the synchronous EnumChildWindows call.
+    let (host_pid, found) = unsafe { &mut *(state.0 as *mut (u32, Option<u32>)) };
+    let mut class = [0u16; 256];
+    let len = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
+    if String::from_utf16_lossy(&class[..len]) == "Windows.UI.Core.CoreWindow" {
+        let mut child_pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut child_pid)) };
+        if child_pid != 0 && child_pid != *host_pid {
+            *found = Some(child_pid);
+            return false.into();
+        }
+    }
+    true.into()
 }
 
 /// What the display configuration knows about a screen.
@@ -337,5 +379,11 @@ mod tests {
             "DELL U2720Q",
             r"\\?\DISPLAY#DEL41A8#5&1234&0&UID4352"
         ));
+    }
+
+    #[test]
+    fn window_pid_rejects_screens_and_invalid_handles() {
+        assert_eq!(crate::sources::window_pid("screen:0"), None);
+        assert_eq!(crate::sources::window_pid("window:1"), None);
     }
 }

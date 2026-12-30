@@ -14,7 +14,8 @@ use windows::Win32::Media::Audio::{
     IActivateAudioInterfaceAsyncOperation, IActivateAudioInterfaceCompletionHandler,
     IActivateAudioInterfaceCompletionHandler_Impl, IAudioCaptureClient, IAudioClient, IMMDevice,
     IMMDeviceEnumerator, IMMNotificationClient, IMMNotificationClient_Impl, MMDeviceEnumerator,
-    PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
+    PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
+    PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
     WAVE_FORMAT_PCM, WAVEFORMATEX, WAVEFORMATEXTENSIBLE, eConsole, eRender,
 };
 use windows::Win32::Media::KernelStreaming::{KSDATAFORMAT_SUBTYPE_PCM, WAVE_FORMAT_EXTENSIBLE};
@@ -180,14 +181,20 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for Activated_Impl {
     }
 }
 
-/// A client for the sound of all processes except this one and its children.
-fn activate_without(process: u32) -> Result<IAudioClient, AudioError> {
+/// A client for the sound of a single process tree (`include = true`) or all processes except
+/// this one and its children (`include = false`).
+fn activate_process_loopback(process: u32, include: bool) -> Result<IAudioClient, AudioError> {
+    let mode = if include {
+        PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE
+    } else {
+        PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE
+    };
     let mut parameters = AUDIOCLIENT_ACTIVATION_PARAMS {
         ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
         Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
             ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
                 TargetProcessId: process,
-                ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
+                ProcessLoopbackMode: mode,
             },
         },
     };
@@ -231,11 +238,22 @@ impl Endpoint {
         let devices: IMMDeviceEnumerator =
             unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)? };
         let (device, id) = default_device(&devices)?;
-        if source == SoundSource::Programs {
-            match Self::programs() {
+        match source {
+            SoundSource::Process(pid) => match Self::process_loopback(pid, true) {
+                Ok((client, format)) => return Self::start(id, true, client, format),
+                Err(err) => {
+                    tracing::info!(pid, %err, "per-app audio unavailable; falling back to all programs");
+                    match Self::process_loopback(std::process::id(), false) {
+                        Ok((client, format)) => return Self::start(id, true, client, format),
+                        Err(err) => tracing::info!(%err, "using the loopback of the sound device"),
+                    }
+                }
+            },
+            SoundSource::Programs => match Self::process_loopback(std::process::id(), false) {
                 Ok((client, format)) => return Self::start(id, true, client, format),
                 Err(err) => tracing::info!(%err, "using the loopback of the sound device"),
-            }
+            },
+            SoundSource::Device => {}
         }
         // SAFETY: plain COM calls. The format is freed on all paths, after its last use.
         unsafe {
@@ -258,8 +276,12 @@ impl Endpoint {
         }
     }
 
-    /// The mix of all programs but this one. Windows converts it to the requested format.
-    fn programs() -> Result<(IAudioClient, MixFormat), AudioError> {
+    /// Process-loopback mix for a single target process tree (`include = true`) or all programs
+    /// except this one (`include = false`). Windows converts it to the requested format.
+    fn process_loopback(
+        process: u32,
+        include: bool,
+    ) -> Result<(IAudioClient, MixFormat), AudioError> {
         let (sample_rate, channels, bytes) = (PROGRAMS_RATE, 2, 8);
         let wave = WAVEFORMATEX {
             wFormatTag: WAVE_FORMAT_IEEE_FLOAT as u16,
@@ -270,7 +292,7 @@ impl Endpoint {
             wBitsPerSample: 32,
             cbSize: 0,
         };
-        let client = activate_without(std::process::id())?;
+        let client = activate_process_loopback(process, include)?;
         // SAFETY: plain COM call with a format that lives longer than it.
         unsafe {
             client.Initialize(

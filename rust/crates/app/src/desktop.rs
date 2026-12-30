@@ -7,7 +7,7 @@ use farscreen_model::{AppState, CaptureSourceKind, CommandOrigin, SourceSpec, Th
 use farscreen_shell::{
     CommandResult, NamedSource, Origin, Reply, ShellError, ShellEvent, ShellHandle, ShellHandler,
     ThemeChoice, TrayQueue, TrayQueueItem, TrayReceiver, TraySession, TraySettings, TraySource,
-    TrayState, TrayUpdate,
+    TrayState, TrayUpdate, TrayVirtualDisplay,
 };
 use serde_json::Value;
 use std::sync::{Arc, OnceLock};
@@ -187,6 +187,7 @@ pub fn tray_state(state: &AppState) -> TrayState {
                 Theme::System => ThemeChoice::System,
             },
             send_audio: state.settings.send_audio,
+            window_audio_only: state.settings.window_audio_only,
         },
         selected_source: state.selected_source.as_ref().map(source),
         sources: (state.sources.iter())
@@ -224,6 +225,10 @@ pub fn tray_state(state: &AppState) -> TrayState {
                 })
                 .collect(),
             current_id: state.queue.current_id.clone(),
+        },
+        virtual_display: TrayVirtualDisplay {
+            active: state.virtual_display.active,
+            controllable: state.virtual_display.controllable,
         },
         update: state.update.as_ref().map(|u| TrayUpdate {
             status: u.status.as_str().into(),

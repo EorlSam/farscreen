@@ -78,6 +78,7 @@ fn request(format: LiveFormat) -> LiveStreamRequest {
         audio: Some(AudioParams {
             bitrate_kbps: 128,
             mute_local: false,
+            app_only: false,
         }),
     }
 }

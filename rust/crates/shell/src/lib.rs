@@ -91,5 +91,5 @@ pub use placement::{Display, Edge, Rect, panel_bounds, taskbar_edge};
 pub use shell::{Origin, Shell, ShellEvent, ShellHandler, ShellOptions, WindowKind};
 pub use state::{
     NamedSource, ThemeChoice, TrayQueue, TrayQueueItem, TrayReceiver, TraySession, TraySettings,
-    TraySource, TrayState, TrayUpdate,
+    TraySource, TrayState, TrayUpdate, TrayVirtualDisplay,
 };

@@ -17,7 +17,7 @@ export const NO_LIMITS: LiveLimits = { maxWidth: 3840, maxHeight: 2160, maxFps: 
 
 /** Settings that influence running live sessions. */
 export const LIVE_SETTINGS: ReadonlyArray<keyof Settings> = [
-  'quality', 'frameRate', 'maxHeight', 'sendAudio', 'muteLocalAudio', 'underscanPercent', 'preferMotion',
+  'quality', 'frameRate', 'maxHeight', 'sendAudio', 'windowAudioOnly', 'muteLocalAudio', 'underscanPercent', 'preferMotion',
 ]
 
 export function videoParams(settings: Settings, limits: LiveLimits): VideoParams {

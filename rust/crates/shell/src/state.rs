@@ -12,7 +12,15 @@ pub struct TrayState {
     pub receivers: Vec<TrayReceiver>,
     pub sessions: Vec<TraySession>,
     pub queue: TrayQueue,
+    pub virtual_display: TrayVirtualDisplay,
     pub update: Option<TrayUpdate>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct TrayVirtualDisplay {
+    pub active: bool,
+    pub controllable: bool,
 }
 
 fn default_true() -> bool {
@@ -25,6 +33,8 @@ pub struct TraySettings {
     pub theme: ThemeChoice,
     #[serde(default = "default_true")]
     pub send_audio: bool,
+    #[serde(default = "default_true")]
+    pub window_audio_only: bool,
 }
 
 impl Default for TraySettings {
@@ -32,6 +42,7 @@ impl Default for TraySettings {
         Self {
             theme: ThemeChoice::System,
             send_audio: true,
+            window_audio_only: true,
         }
     }
 }

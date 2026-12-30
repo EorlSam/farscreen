@@ -379,7 +379,12 @@ impl Worker {
         self.opening = None;
         match result {
             Ok(endpoint) => {
-                tracing::info!(format = ?endpoint.format, "capturing computer sound");
+                match self.source {
+                    SoundSource::Process(pid) => {
+                        tracing::info!(pid, format = ?endpoint.format, "capturing sound for process {pid}");
+                    }
+                    _ => tracing::info!(format = ?endpoint.format, "capturing computer sound"),
+                }
                 self.shared
                     .set_status(Status::Running(endpoint.format.clone()));
                 self.endpoint = Some(endpoint);

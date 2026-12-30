@@ -21,6 +21,9 @@ pub enum SoundSource {
     /// process would be part of it.
     #[default]
     Programs,
+    /// Only what the target process and its child process tree play (Windows 10 2004+; falls back
+    /// to `Programs` and then `Device` when unavailable). Ignored on Linux.
+    Process(u32),
     /// The signal on its way to the default device. Depending on the driver, the volume, the mute
     /// switch and effects for small loudspeakers are part of it.
     Device,

@@ -450,6 +450,7 @@ async fn pcm_and_mirror_deliver() {
         audio: Some(AudioParams {
             bitrate_kbps: 128,
             mute_local: false,
+            app_only: false,
         }),
         output: PipelineOutput::Mirror {
             video: Box::new(CountingVideo(mirror.clone())),
@@ -504,6 +505,7 @@ async fn a_file_plays_into_packets() {
         audio: Some(AudioParams {
             bitrate_kbps: 128,
             mute_local: false,
+            app_only: false,
         }),
         output: PipelineOutput::Packets {
             to,
@@ -569,6 +571,7 @@ async fn every_output_runs_a_minute() {
         audio: Some(AudioParams {
             bitrate_kbps: 128,
             mute_local: false,
+            app_only: false,
         }),
         output: PipelineOutput::Rtc,
     };

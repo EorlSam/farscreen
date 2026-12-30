@@ -12,7 +12,7 @@
     "SessionState": ["active","connecting","error","paused","reconnecting"],
     "TransportKind": ["airplay-mirror","hls","live-http","media-url","pcm","webrtc"],
     "QualityPreset": ["auto","balanced","data-saver","max","sharp"],
-    "SettingsKey": ["autoUpdate","convertUnsupportedMedia","deviceName","enableAirplay","enableCast","enableDlna","frameRate","keepAwake","launchAtLogin","maxHeight","muteLocalAudio","panelShortcut","preferMotion","quality","remoteEnabled","remoteInputEnabled","sendAudio","serverPort","showNotifications","stopShortcut","surroundPassthrough","theme","underscanPercent"],
+    "SettingsKey": ["autoUpdate","convertUnsupportedMedia","deviceName","enableAirplay","enableCast","enableDlna","frameRate","keepAwake","launchAtLogin","maxHeight","muteLocalAudio","panelShortcut","preferMotion","quality","remoteEnabled","remoteInputEnabled","sendAudio","serverPort","showNotifications","stopShortcut","surroundPassthrough","theme","underscanPercent","windowAudioOnly"],
     "NoticeLevel": ["error","info","warning"],
     "BluetoothState": ["none","off","on"],
     "UpdateStatus": ["checking","downloading","error","idle","ready","unavailable"],

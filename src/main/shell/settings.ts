@@ -52,6 +52,7 @@ const CHECKS: { [K in keyof Settings]: Check<Settings[K]> } = {
   frameRate: oneOf(15, 30, 60),
   maxHeight: oneOf(0, 720, 1080, 1440, 2160),
   sendAudio: bool,
+  windowAudioOnly: bool,
   muteLocalAudio: bool,
   underscanPercent: v => (typeof v === 'number' && Number.isFinite(v) ? Math.min(10, Math.max(0, Math.round(v * 10) / 10)) : undefined),
   preferMotion: bool,

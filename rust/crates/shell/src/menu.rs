@@ -165,6 +165,19 @@ pub fn tray_menu(state: &TrayState) -> Vec<MenuItem> {
         audio_selected,
         json!({ "type": "source.select", "source": { "kind": "audio" } }),
     ));
+    if state.virtual_display.controllable {
+        source_items.push(MenuItem::Separator);
+        let cmd = if state.virtual_display.active {
+            json!({ "type": "virtualDisplay.disable" })
+        } else {
+            json!({ "type": "virtualDisplay.enable" })
+        };
+        source_items.push(toggle(
+            "Extra screen".into(),
+            state.virtual_display.active,
+            cmd,
+        ));
+    }
     items.push(MenuItem::Submenu {
         label: "Source".into(),
         enabled: true,
@@ -182,6 +195,22 @@ pub fn tray_menu(state: &TrayState) -> Vec<MenuItem> {
             "patch": { "sendAudio": !state.settings.send_audio }
         }),
     ));
+    if cfg!(windows)
+        && state.settings.send_audio
+        && state
+            .selected_source
+            .as_ref()
+            .is_some_and(|s| s.kind == "window")
+    {
+        items.push(toggle(
+            "Only window sound".into(),
+            state.settings.window_audio_only,
+            json!({
+                "type": "settings.update",
+                "patch": { "windowAudioOnly": !state.settings.window_audio_only }
+            }),
+        ));
+    }
     items.push(MenuItem::Separator);
     #[cfg(target_os = "linux")]
     let restart = state.update.as_ref().is_some_and(|u| u.restart);
@@ -391,6 +420,34 @@ mod tests {
             MenuItem::Toggle { label, checked: false, action: Action::Command(c) }
             if label == "Include sound" && c == &json!({ "type": "settings.update", "patch": { "sendAudio": true } })
         )));
+
+        // Extra screen toggle appears when controllable, and Only window sound when sharing a window on Windows.
+        let mut win_vdd = sample(&[]);
+        win_vdd.selected_source = Some(TraySource {
+            kind: "window".into(),
+            source_id: "window:42".into(),
+        });
+        win_vdd.virtual_display.controllable = true;
+        win_vdd.virtual_display.active = true;
+        let win_menu = tray_menu(&win_vdd);
+        let win_sources = win_menu
+            .iter()
+            .find_map(|i| match i {
+                MenuItem::Submenu { label, items, .. } if label == "Source" => Some(items),
+                _ => None,
+            })
+            .unwrap();
+        assert!(win_sources.iter().any(|i| matches!(
+            i,
+            MenuItem::Toggle { label, checked: true, action: Action::Command(c) }
+            if label == "Extra screen" && c == &json!({ "type": "virtualDisplay.disable" })
+        )));
+        let has_window_audio = win_menu.iter().any(|i| matches!(
+            i,
+            MenuItem::Toggle { label, checked: true, action: Action::Command(c) }
+            if label == "Only window sound" && c == &json!({ "type": "settings.update", "patch": { "windowAudioOnly": false } })
+        ));
+        assert_eq!(has_window_audio, cfg!(windows));
     }
 
     #[cfg(target_os = "linux")]

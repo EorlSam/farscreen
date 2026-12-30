@@ -136,6 +136,11 @@ async fn a_file_written_by_electron_45_is_written_back_with_the_same_meaning() {
     let mut after = read_json(&file);
     assert_eq!(after["values"]["fromRust"], json!({"n": 1}));
     after["values"].as_object_mut().unwrap().remove("fromRust");
+    assert_eq!(after["settings"]["windowAudioOnly"], json!(true));
+    after["settings"]
+        .as_object_mut()
+        .unwrap()
+        .remove("windowAudioOnly");
     assert_eq!(after, before, "nothing else changed, secrets included");
 
     // And a second store, as after a restart, reads all of it again.

@@ -282,6 +282,8 @@ export interface Settings {
   maxHeight: 0 | 720 | 1080 | 1440 | 2160
   /** Send computer audio along with a mirrored screen or window. */
   sendAudio: boolean
+  /** When sharing a single window on Windows, send only that window's sound. */
+  windowAudioOnly: boolean
   /** Silence the computer's own speakers while audio is being sent. */
   muteLocalAudio: boolean
   /** Shrink the picture slightly for TVs that crop the edges (percent, 0-10). */
@@ -322,6 +324,7 @@ export const DEFAULT_SETTINGS: Settings = {
   frameRate: 30,
   maxHeight: 0,
   sendAudio: true,
+  windowAudioOnly: true,
   muteLocalAudio: false,
   underscanPercent: 0,
   preferMotion: false,

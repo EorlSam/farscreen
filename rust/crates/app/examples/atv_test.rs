@@ -582,6 +582,7 @@ async fn cmd_test_mirror(
         audio: accepted_audio.then_some(AudioParams {
             bitrate_kbps: 192,
             mute_local: false,
+            app_only: false,
         }),
         output: PipelineOutput::Mirror {
             video: link.video,

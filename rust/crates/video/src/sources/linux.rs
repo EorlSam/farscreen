@@ -56,6 +56,10 @@ impl Drop for Asking {
 }
 
 /// See [`super::resolve`].
+pub(super) fn window_pid(_handle: isize) -> Option<u32> {
+    None
+}
+
 pub(super) fn resolve(id: &str) -> Option<CaptureTarget> {
     if Backend::choose() != Backend::X11 {
         return find(id);

@@ -99,6 +99,8 @@ settings! {
     MaxHeight max_height "maxHeight": MaxHeight = MaxHeight::Preset, number_literal;
     /// Send computer audio along with a mirrored screen or window.
     SendAudio send_audio "sendAudio": bool = true, Value::as_bool;
+    /// When sharing a single window on Windows, send only that window's process tree audio.
+    WindowAudioOnly window_audio_only "windowAudioOnly": bool = true, Value::as_bool;
     /// Silence the computer's own speakers while audio is being sent.
     MuteLocalAudio mute_local_audio "muteLocalAudio": bool = false, Value::as_bool;
     /// Shrink the picture for TVs that crop the edges, 0 to 10 percent.

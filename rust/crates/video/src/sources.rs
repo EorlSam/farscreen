@@ -94,6 +94,13 @@ fn find(id: &str) -> Option<CaptureTarget> {
     found.map(|source| source.target)
 }
 
+/// Process id owning a `window:<handle>` source (for per-app audio capture on Windows).
+/// Returns `None` for screens, invalid handles, this process, or platforms without per-app capture.
+pub fn window_pid(source_id: &str) -> Option<u32> {
+    let handle: isize = source_id.strip_prefix("window:")?.parse().ok()?;
+    system::window_pid(handle)
+}
+
 /// Whether [`VideoEngine::thumbnail`] of this window makes its program draw it again: it is
 /// covered, and no compositor keeps its picture. Too much for something that repeats.
 #[cfg(target_os = "linux")]

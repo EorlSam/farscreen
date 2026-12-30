@@ -158,12 +158,22 @@ function What({ onChoose, onOpenQueue }: { onChoose(): void; onOpenQueue(): void
       <div class="what-detail">
         <span>{detail}</span>
         {source && source.kind !== 'audio' && (
-          <button
-            type="button" class="button quiet" aria-pressed={withSound}
-            onClick={() => void run({ type: 'settings.update', patch: { sendAudio: !withSound } })}
-          >
-            <Icon name={withSound && !silentOn.length ? 'volume' : 'muted'} size={16} /> {soundLabel}
-          </button>
+          <span class="field-row">
+            {source.kind === 'window' && withSound && !silentOn.length && state.platform !== 'linux' && (
+              <button
+                type="button" class="button quiet" aria-pressed={state.settings.windowAudioOnly}
+                onClick={() => void run({ type: 'settings.update', patch: { windowAudioOnly: !state.settings.windowAudioOnly } })}
+              >
+                {state.settings.windowAudioOnly ? 'App sound only' : 'All PC sound'}
+              </button>
+            )}
+            <button
+              type="button" class="button quiet" aria-pressed={withSound}
+              onClick={() => void run({ type: 'settings.update', patch: { sendAudio: !withSound } })}
+            >
+              <Icon name={withSound && !silentOn.length ? 'volume' : 'muted'} size={16} /> {soundLabel}
+            </button>
+          </span>
         )}
       </div>
     </>

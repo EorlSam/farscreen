@@ -154,6 +154,8 @@ pub struct AudioParams {
     pub bitrate_kbps: u32,
     /// Silence the speakers of this computer meanwhile.
     pub mute_local: bool,
+    /// When sharing a single window on Windows, capture only that window's process tree.
+    pub app_only: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]

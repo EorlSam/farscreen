@@ -232,7 +232,10 @@ function Picture(): JSX.Element {
         </div>
       </Row>
       <h2>Sound</h2>
-      <Toggle setting="sendAudio" name="Send sound with screens and windows" help="Includes the sound of every app, even when you send one window." />
+      <Toggle setting="sendAudio" name="Send sound with screens and windows" help="Includes audio when mirroring a screen or window." />
+      {state.platform !== 'linux' && (
+        <Toggle setting="windowAudioOnly" name="Only send the shared window’s sound" help="When sharing one window, leave out audio from other apps." />
+      )}
       <Toggle setting="muteLocalAudio" name="Silence this computer while sending sound" />
     </>
   )

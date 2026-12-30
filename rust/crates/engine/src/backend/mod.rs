@@ -171,6 +171,8 @@ struct Runner {
     file: Option<FileState>,
     unit: Option<UnitId>,
     sound: Option<SoundPart>,
+    /// Per-app loopback handle kept alive while `sound` subscribes to it (dropped after `sound`).
+    app_sound: Option<Arc<SystemAudio>>,
     /// Sound was wanted and runs.
     sound_ok: bool,
     paused: bool,
@@ -282,7 +284,9 @@ impl Runner {
     }
 
     fn uses_system_sound(&self) -> bool {
-        self.sound.is_some() && !matches!(self.input, EngineInput::File(_))
+        self.sound.is_some()
+            && self.app_sound.is_none()
+            && !matches!(self.input, EngineInput::File(_))
     }
 
     /// What to decode of a file.
@@ -326,6 +330,7 @@ pub(crate) struct RealBackend {
     decoder: Option<DecoderFactory>,
     video: VideoEngine,
     system: Option<Arc<SystemAudio>>,
+    app_audio: HashMap<u32, std::sync::Weak<SystemAudio>>,
     runners: HashMap<Id, Runner>,
     units: HashMap<UnitId, Unit>,
     next_unit: UnitId,
@@ -344,6 +349,7 @@ impl RealBackend {
             decoder,
             video: VideoEngine::new(),
             system: None,
+            app_audio: HashMap::new(),
             runners: HashMap::new(),
             units: HashMap::new(),
             next_unit: 1,
@@ -376,6 +382,17 @@ impl RealBackend {
         let system = Arc::new(SystemAudio::new(SoundSource::Programs, mute)?);
         self.system = Some(system.clone());
         Ok(system)
+    }
+
+    fn process_audio(&mut self, pid: u32) -> Result<Arc<SystemAudio>, OpenError> {
+        self.app_audio.retain(|_, w| w.strong_count() > 0);
+        if let Some(existing) = self.app_audio.get(&pid).and_then(std::sync::Weak::upgrade) {
+            return Ok(existing);
+        }
+        let mute = self.options.mute_marker.clone().map(LocalMute::new);
+        let audio = Arc::new(SystemAudio::new(SoundSource::Process(pid), mute)?);
+        self.app_audio.insert(pid, Arc::downgrade(&audio));
+        Ok(audio)
     }
 
     fn open_runner(&mut self, id: Id, spec: PipelineSpec, notes: Notes) -> Result<(), OpenError> {
@@ -459,6 +476,7 @@ impl RealBackend {
             file: None,
             unit: None,
             sound: None,
+            app_sound: None,
             sound_ok: false,
             paused,
             running: false,
@@ -710,10 +728,28 @@ impl RealBackend {
         };
         let file = matches!(runner.input, EngineInput::File(_));
         let feed = (runner.file.as_ref()).and_then(|file| file.opened.as_ref()?.sound.clone());
-        let system = if file { None } else { Some(self.system()?) };
-        let Some(runner) = self.runners.get(&id) else {
+        let app_pid = if !file && runner.audio.is_some_and(|a| a.app_only) {
+            match &runner.input {
+                EngineInput::Desktop { source_id, .. } => {
+                    farscreen_video::sources::window_pid(source_id)
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let (system, app_sound) = if file {
+            (None, None)
+        } else if let Some(pid) = app_pid {
+            let audio = self.process_audio(pid)?;
+            (Some(audio.clone()), Some(audio))
+        } else {
+            (Some(self.system()?), None)
+        };
+        let Some(runner) = self.runners.get_mut(&id) else {
             return Ok(None);
         };
+        runner.app_sound = app_sound;
         let source: &dyn PcmSource = match (&system, &feed) {
             (Some(system), _) => &**system,
             (None, Some(feed)) => &**feed,
@@ -802,11 +838,15 @@ impl RealBackend {
         let mut regroup = false;
         let mut drop_sound = false;
         let mut new_source = None;
-        let had_system = runner.uses_system_sound();
+        let had_system = runner.uses_system_sound() || runner.app_sound.is_some();
+        let app_only = |a: Option<AudioParams>| a.is_some_and(|a| a.app_only);
         if let Some(audio) = audio {
             let mute = |a: Option<AudioParams>| a.is_some_and(|a| a.mute_local);
             let kbps = |a: Option<AudioParams>| a.map(|a| a.bitrate_kbps);
-            if audio.is_some() != runner.audio.is_some() || mute(audio) != mute(runner.audio) {
+            if audio.is_some() != runner.audio.is_some()
+                || mute(audio) != mute(runner.audio)
+                || app_only(audio) != app_only(runner.audio)
+            {
                 drop_sound = true;
             } else if kbps(audio) != kbps(runner.audio) {
                 match &runner.sound {
@@ -865,7 +905,7 @@ impl RealBackend {
             runner.input = input;
             // A player of the file before stops here.
             runner.file = None;
-            drop_sound |= !had_system;
+            drop_sound |= !had_system || app_only(runner.audio);
         }
         let start_file = match &runner.input {
             EngineInput::File(file) if runner.file.is_none() => {
@@ -879,6 +919,7 @@ impl RealBackend {
             {
                 out.flush_next();
             }
+            runner.app_sound = None;
             runner.sound_ok = false;
         }
         let unit = runner.unit.and_then(|unit| self.units.get_mut(&unit));
@@ -1248,15 +1289,16 @@ impl Backend for RealBackend {
 
     fn close(&mut self, id: Id) -> Option<Notes> {
         // Sound first: it writes into the connection and the writers.
-        let sound = self
-            .runners
-            .get_mut(&id)
-            .and_then(|runner| runner.sound.take());
+        let (sound, app_sound) = self.runners.get_mut(&id).map_or((None, None), |runner| {
+            (runner.sound.take(), runner.app_sound.take())
+        });
         drop(sound);
+        drop(app_sound);
         self.detach(id);
         let runner = self.runners.remove(&id)?;
         let notes = runner.notes.clone();
         drop(runner);
+        self.app_audio.retain(|_, w| w.strong_count() > 0);
         if !self.runners.values().any(Runner::uses_system_sound) {
             self.system = None;
         }

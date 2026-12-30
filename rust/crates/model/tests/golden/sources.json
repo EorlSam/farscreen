@@ -1,5 +1,5 @@
 {
-  "src/shared/model.ts": "1ab304a33a019126",
+  "src/shared/model.ts": "f492c264e6c12b37",
   "src/shared/commands.ts": "441481d5ddb50f01",
   "src/shared/engine.ts": "f7c983a8d2a10062",
   "src/shared/ipc.ts": "acc99c95dbe13438",
@@ -10,6 +10,6 @@
   "src/main/server/validate.ts": "432ff951fac796dc",
   "src/main/sessions/index.ts": "5d9a070853862491",
   "src/main/shell/index.ts": "ddd5c097ea7ebc26",
-  "src/main/shell/settings.ts": "256c39d532462bdf",
+  "src/main/shell/settings.ts": "9756d2b01a9b7ff5",
   "src/main/shell/store.ts": "6adaf15c2be44a46"
 }

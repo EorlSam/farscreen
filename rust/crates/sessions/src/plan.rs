@@ -23,6 +23,7 @@ pub const LIVE_SETTINGS: &[SettingsKey] = &[
     SettingsKey::FrameRate,
     SettingsKey::MaxHeight,
     SettingsKey::SendAudio,
+    SettingsKey::WindowAudioOnly,
     SettingsKey::MuteLocalAudio,
     SettingsKey::UnderscanPercent,
     SettingsKey::PreferMotion,
@@ -210,9 +211,12 @@ pub fn plan_live(args: &PlanArgs<'_>) -> Result<LivePlan> {
         let q = resolve_quality(settings.quality, settings.max_height, settings.frame_rate);
         let limits = driver.live_limits(receiver).unwrap_or(NO_LIMITS);
         let video = carries_video.then(|| video_params(settings, limits));
+        let is_window = carries_video
+            && matches!(source, PlanSource::Desktop { source_id } if source_id.starts_with("window:"));
         let audio = carries_audio.then(|| AudioParams {
             bitrate_kbps: q.audio_kbps,
             mute_local: file.is_none() && settings.mute_local_audio,
+            app_only: is_window && settings.window_audio_only,
         });
         let input = match source {
             PlanSource::File(file) => EngineInput::File(file.clone()),
@@ -393,5 +397,35 @@ mod tests {
             NO_LIMITS,
         );
         assert_eq!((small.max_width, small.max_height), (1280, 720));
+    }
+
+    #[test]
+    fn window_audio_only_sets_app_only_only_for_windows_when_enabled() {
+        let tv = receiver("tv", ReceiverFamily::Airplay);
+        let mirror = FakeDriver::new(ReceiverFamily::Airplay);
+        *mirror.formats.borrow_mut() = vec![LiveFormat::AirplayMirror { audio: true }];
+        let plan = |source: &PlanSource, window_audio_only| {
+            plan_live(&PlanArgs {
+                source,
+                receiver: &tv,
+                driver: &*mirror,
+                settings: &Settings {
+                    window_audio_only,
+                    ..Settings::default()
+                },
+                capabilities: &CAPS,
+                pick_format: &first,
+            })
+            .unwrap()
+        };
+        let win = PlanSource::Desktop {
+            source_id: "window:123".into(),
+        };
+        let scr = PlanSource::Desktop {
+            source_id: "screen:0".into(),
+        };
+        assert_eq!(plan(&win, true).audio.map(|a| a.app_only), Some(true));
+        assert_eq!(plan(&win, false).audio.map(|a| a.app_only), Some(false));
+        assert_eq!(plan(&scr, true).audio.map(|a| a.app_only), Some(false));
     }
 }
