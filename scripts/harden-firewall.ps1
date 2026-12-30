@@ -11,7 +11,9 @@
       2. UDP (local ephemeral/5353) for mDNS discovery and AirPlay 2 timing/sync.
 
 .PARAMETER ExePath
-    Full path to Farscreen.exe. Defaults to rust\target\release\Farscreen.exe.
+    Full path to Farscreen.exe. When omitted, auto-detects from the script folder (portable zip),
+    the default per-user install (%LOCALAPPDATA%\Programs\farscreen\Farscreen.exe), or the local
+    release build (..\rust\target\release\Farscreen.exe).
 
 .PARAMETER Port
     TCP port Farscreen serves media/remote on. Defaults to 4747.
@@ -21,7 +23,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$ExePath = (Join-Path $PSScriptRoot '..\rust\target\release\Farscreen.exe'),
+    [string]$ExePath = '',
     [ValidateRange(1024, 65535)]
     [int]$Port = 4747,
     [switch]$SwitchEthernetPrivate = $true
@@ -38,6 +40,19 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
     exit 1
 }
 
+if (-not $ExePath) {
+    $candidates = @(
+        (Join-Path $PSScriptRoot 'Farscreen.exe'),
+        (Join-Path $env:LOCALAPPDATA 'Programs\farscreen\Farscreen.exe'),
+        (Join-Path $PSScriptRoot '..\rust\target\release\Farscreen.exe')
+    )
+    $ExePath = $candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+    if (-not $ExePath) {
+        Write-Error "Could not find Farscreen.exe automatically. Checked: $($candidates -join ', '). Pass -ExePath <path-to-Farscreen.exe>."
+        exit 1
+    }
+}
+
 $resolvedExe = (Resolve-Path -LiteralPath $ExePath).Path
 Write-Host "Target executable: $resolvedExe"
 
@@ -45,7 +60,7 @@ Write-Host "Target executable: $resolvedExe"
 foreach ($filter in @(Get-NetFirewallApplicationFilter -ErrorAction SilentlyContinue)) {
     $prog = $filter.Program
     if (-not $prog) { continue }
-    $isMatch = ($prog -ieq $resolvedExe) -or ($prog -like '*\farscreen\rust\target\debug\examples\atv_test.exe') -or ($prog -like '*\farscreen\rust\target\release\farscreen.exe')
+    $isMatch = ($prog -ieq $resolvedExe) -or ($prog -like '*\Programs\farscreen\Farscreen.exe') -or ($prog -like '*\farscreen\rust\target\debug\examples\atv_test.exe') -or ($prog -like '*\farscreen\rust\target\release\farscreen.exe')
     if (-not $isMatch) { continue }
     $rule = Get-NetFirewallRule -AssociatedNetFirewallApplicationFilter $filter -ErrorAction SilentlyContinue
     if ($rule -and $rule.Direction -eq 'Inbound') {

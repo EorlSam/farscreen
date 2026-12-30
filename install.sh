@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs or updates Farscreen on Linux from the latest release on GitHub:
 #
-#   curl -fsSL https://raw.githubusercontent.com/tomtomat0/farscreen/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/EorlSam/farscreen/main/install.sh | sh
 #
 # It takes the .deb where apt is, the .rpm where dnf or zypper is, and otherwise the .tar.gz, which
 # goes below ~/.local and needs no root. Every download is checked against the SHA-512 of the
@@ -15,7 +15,7 @@
 
 set -eu
 
-REPO=${FARSCREEN_REPO_URL:-https://github.com/tomtomat0/farscreen}
+REPO=${FARSCREEN_REPO_URL:-https://github.com/EorlSam/farscreen}
 WORK=
 
 say() { printf '%s\n' "$*"; }

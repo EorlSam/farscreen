@@ -24,7 +24,7 @@ pub(crate) use windows::measure;
 use windows::release;
 
 /// Where the releases of Farscreen are.
-pub const RELEASES: &str = "https://github.com/tomtomat0/farscreen/releases";
+pub const RELEASES: &str = "https://github.com/EorlSam/farscreen/releases";
 
 /// Largest feed and [`MANIFEST`] we read.
 const MAX_FEED: u64 = 4 * 1024 * 1024;

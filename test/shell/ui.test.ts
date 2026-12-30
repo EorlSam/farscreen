@@ -351,8 +351,8 @@ test('Linux: an update is announced, never said to install itself', () => {
   assert.match(linuxUpdateHelp({ status: 'ready', version: '0.3.0', restart: true }, false), /is installed\. Restart Farscreen/)
   assert.match(linuxUpdateHelp({ status: 'idle', checkedAt: 1e12 }, false), /up to date/)
   assert.equal(linuxUpdateHelp({ status: 'error', error: 'No connection.' }, false), 'No connection.')
-  assert.equal(releasePage('0.3.0-alpha.1'), 'https://github.com/tomtomat0/farscreen/releases/tag/v0.3.0-alpha.1')
-  for (const odd of [undefined, '', '../../evil', '1.2.3/../x', '1.2.3?x']) assert.equal(releasePage(odd), 'https://github.com/tomtomat0/farscreen/releases')
+  assert.equal(releasePage('0.3.0-alpha.1'), 'https://github.com/EorlSam/farscreen/releases/tag/v0.3.0-alpha.1')
+  for (const odd of [undefined, '', '../../evil', '1.2.3/../x', '1.2.3?x']) assert.equal(releasePage(odd), 'https://github.com/EorlSam/farscreen/releases')
 })
 
 test('Wayland: sources that the desktop picks are described by what will happen', () => {

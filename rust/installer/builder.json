@@ -33,7 +33,7 @@
   "publish": [
     {
       "provider": "github",
-      "owner": "tomtomat0",
+      "owner": "EorlSam",
       "repo": "farscreen",
       "releaseType": "release"
     }

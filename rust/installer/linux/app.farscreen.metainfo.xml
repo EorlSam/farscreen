@@ -20,8 +20,8 @@
     <p>Everything goes straight to the devices in your network.</p>
   </description>
   <launchable type="desktop-id">app.farscreen.desktop</launchable>
-  <url type="homepage">https://github.com/tomtomat0/farscreen</url>
-  <url type="bugtracker">https://github.com/tomtomat0/farscreen/issues</url>
+  <url type="homepage">https://github.com/EorlSam/farscreen</url>
+  <url type="bugtracker">https://github.com/EorlSam/farscreen/issues</url>
   <!-- The older form of <developer>, for the AppStream of Ubuntu 22.04. -->
   <developer_name>Farscreen contributors</developer_name>
   <provides>
@@ -30,11 +30,11 @@
   <screenshots>
     <screenshot type="default">
       <caption>Sending a screen with sound to a TV and a tablet</caption>
-      <image>https://raw.githubusercontent.com/tomtomat0/farscreen/main/docs/images/panel-sending-dark.png</image>
+      <image>https://raw.githubusercontent.com/EorlSam/farscreen/main/docs/images/panel-sending-dark.png</image>
     </screenshot>
     <screenshot>
       <caption>TVs, browsers and speakers in the network</caption>
-      <image>https://raw.githubusercontent.com/tomtomat0/farscreen/main/docs/images/panel-devices.png</image>
+      <image>https://raw.githubusercontent.com/EorlSam/farscreen/main/docs/images/panel-devices.png</image>
     </screenshot>
   </screenshots>
   <content_rating type="oars-1.1"/>

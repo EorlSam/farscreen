@@ -463,7 +463,7 @@ async function build(opts) {
       if (takes) {
         if (r.error || r.tag !== tag || !r.newer) fail(`electron-updater ${updater.version} as ${current} does not take ${tag}: ${r.error ?? `picked ${r.tag}, newer ${r.newer}`}`)
         const file = r.files[0]
-        if (file.url.href !== `https://github.com/tomtomat0/farscreen/releases/download/${tag}/${installerName}`) fail(`electron-updater would download ${file.url.href}`)
+        if (file.url.href !== `https://github.com/EorlSam/farscreen/releases/download/${tag}/${installerName}`) fail(`electron-updater would download ${file.url.href}`)
         if (file.info.sha512 !== latest.hash || file.info.size !== installer.length) fail('electron-updater reads another hash or size')
         log(`electron-updater ${updater.version} as ${current}: takes ${tag}, downloads ${installerName}`)
       } else {

@@ -3,11 +3,11 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.2.0-alpha.2"
+version = "0.2.1"
 edition = "2024"
 rust-version = "1.100"
 license = "GPL-3.0-or-later"
-repository = "https://github.com/tomtomat0/farscreen"
+repository = "https://github.com/EorlSam/farscreen"
 publish = false
 
 # Every crate is declared here once; member crates use `name.workspace = true` and add the features

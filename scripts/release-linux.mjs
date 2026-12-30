@@ -34,7 +34,7 @@ const rustDir = join(root, 'rust')
 const parts = join(rustDir, 'installer', 'linux')
 const noticesPath = join(root, 'THIRD_PARTY_NOTICES.md')
 
-const HOMEPAGE = 'https://github.com/tomtomat0/farscreen'
+const HOMEPAGE = 'https://github.com/EorlSam/farscreen'
 const MAINTAINER = 'tomtomat0 <tomtomat0@users.noreply.github.com>'
 const SUMMARY = 'Send your screen, sound and files to devices in your network'
 const DESCRIPTION = [

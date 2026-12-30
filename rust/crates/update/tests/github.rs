@@ -160,7 +160,7 @@ async fn the_release_build_refuses_plain_http() {
     assert!(FeedOptions::default().https_only);
     assert_eq!(
         FeedOptions::default().releases,
-        "https://github.com/tomtomat0/farscreen/releases"
+        "https://github.com/EorlSam/farscreen/releases"
     );
 }
 

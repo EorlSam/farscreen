@@ -5,7 +5,7 @@ import { createRequire } from 'node:module'
 import { createHash } from 'node:crypto'
 import { join, resolve } from 'node:path'
 
-export const OWNER = 'tomtomat0'
+export const OWNER = 'EorlSam'
 export const REPO = 'farscreen'
 
 /** electron-updater's provider, semver and HttpError, from the project's node_modules. */

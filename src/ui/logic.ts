@@ -157,7 +157,7 @@ export function firewallCommands(port: number, only?: string): FirewallCommand[]
 
 // ---- updates --------------------------------------------------------------------------------
 
-export const REPO_URL = 'https://github.com/tomtomat0/farscreen'
+export const REPO_URL = 'https://github.com/EorlSam/farscreen'
 
 export function lastChecked(update: UpdateInfo): string | null {
   return update.checkedAt ? new Date(update.checkedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : null

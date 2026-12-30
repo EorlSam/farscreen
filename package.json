@@ -1,7 +1,7 @@
 {
   "name": "farscreen",
   "productName": "Farscreen",
-  "version": "0.2.0-alpha.2",
+  "version": "0.2.1",
   "description": "Mirror a screen or window and stream media files to TVs, speakers and browsers on your network.",
   "license": "GPL-3.0-or-later",
   "private": true,
@@ -32,10 +32,10 @@
     "electron-updater": "^6.8.11"
   },
   "author": "tomtomat0",
-  "homepage": "https://github.com/tomtomat0/farscreen",
+  "homepage": "https://github.com/EorlSam/farscreen",
   "repository": {
     "type": "git",
-    "url": "https://github.com/tomtomat0/farscreen.git"
+    "url": "https://github.com/EorlSam/farscreen.git"
   },
   "build": {
     "appId": "app.farscreen.desktop",
@@ -81,7 +81,7 @@
     "publish": [
       {
         "provider": "github",
-        "owner": "tomtomat0",
+        "owner": "EorlSam",
         "repo": "farscreen",
         "releaseType": "release"
       }

@@ -316,7 +316,7 @@ test('electron-updater in alpha.2 and alpha.3 takes alpha, beta and stable, skip
       if (takes) {
         assert.equal(r.tag, tag, `${current} -> ${version}: ${r.error}`)
         assert.equal(r.newer, true)
-        assert.equal(r.files[0].url.href, `https://github.com/tomtomat0/farscreen/releases/download/${tag}/${name}`)
+        assert.equal(r.files[0].url.href, `https://github.com/EorlSam/farscreen/releases/download/${tag}/${name}`)
       } else {
         assert.notEqual(r.tag, tag, `${current} must skip ${version}`)
       }
